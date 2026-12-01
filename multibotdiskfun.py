@@ -100,6 +100,66 @@ DISKWALA_LIBRARY_MAX_ID = int(
 TUTORIAL_URL = os.getenv("TUTORIAL_URL", "https://t.me/howdisk/2").strip()
 TRENDING_URL = os.getenv("TRENDING_URL", "bitly.cx/diskwala").strip()
 
+DEFAULT_DISKWALA_CATEGORIES = [
+    {"key": "nicks_indian", "name": "🇮🇳 Nicks Indian", "channel": "-1005909961873", "fallback_max": 0},
+    {"key": "english_content", "name": "🎬 English Content", "channel": "-1005784327642", "fallback_max": 0},
+    {"key": "viral_video", "name": "🔥 Viral Video", "channel": DISKWALA_LIBRARY_CHANNEL or "-1003324660206", "fallback_max": DISKWALA_LIBRARY_MAX_ID},
+]
+
+
+def _slugify_category_key(label: str, idx: int) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9]+", "_", (label or "").strip().lower()).strip("_")
+    return (cleaned[:24] or f"cat_{idx}")
+
+
+def parse_diskwala_categories() -> list[dict[str, Any]]:
+    """
+    DISKWALA_CATEGORIES format (semicolon-separated):
+      Name|ChannelID;Name2|ChannelID2
+      or key|Name|ChannelID[|fallback_max]
+    Falls back to the 3 default Diskwala categories if not set.
+    """
+    raw = os.getenv("DISKWALA_CATEGORIES", "").strip()
+    if not raw:
+        return [dict(c) for c in DEFAULT_DISKWALA_CATEGORIES if c.get("channel")]
+
+    categories: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for idx, item in enumerate(raw.split(";"), start=1):
+        parts = [p.strip() for p in item.split("|") if p.strip()]
+        if not parts:
+            continue
+        if len(parts) == 1:
+            name = f"Category {idx}"
+            channel = parts[0]
+            key = _slugify_category_key(name, idx)
+            fallback_max = 0
+        elif len(parts) == 2:
+            name, channel = parts[0], parts[1]
+            key = _slugify_category_key(name, idx)
+            fallback_max = 0
+        else:
+            key = _slugify_category_key(parts[0], idx)
+            name, channel = parts[1], parts[2]
+            fallback_max = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
+
+        if key in seen_keys:
+            key = f"{key}_{idx}"
+        seen_keys.add(key)
+        if not fallback_max and DISKWALA_LIBRARY_CHANNEL and channel == DISKWALA_LIBRARY_CHANNEL:
+            fallback_max = DISKWALA_LIBRARY_MAX_ID
+        categories.append({
+            "key": key,
+            "name": name,
+            "channel": channel,
+            "fallback_max": fallback_max,
+        })
+
+    return categories or [dict(c) for c in DEFAULT_DISKWALA_CATEGORIES if c.get("channel")]
+
+
+DISKWALA_CATEGORIES = parse_diskwala_categories()
+
 # Terabox shared channel configs
 TERABOX_LIBRARY_CHANNEL = (
     os.getenv("TERABOX_LIBRARY_CHANNEL", "").strip()
@@ -129,15 +189,19 @@ RANDOM_VIDEO_RETRIES = int(os.getenv("RANDOM_VIDEO_RETRIES", "35") or 35)
 
 WATCH_VIDEO_TEXT = os.getenv("WATCH_VIDEO_TEXT", "🔞 Watch Now").strip() or "🎬 Watch Now"
 WATCH_NEXT_TEXT = os.getenv("WATCH_NEXT_TEXT", "👙 Watch Next").strip() or "⏭ Watch Next"
+VIEW_OTHER_TEXT = os.getenv("VIEW_OTHER_TEXT", "📂 View Other").strip() or "📂 View Other"
 JOIN_CHANNELS_TEXT = os.getenv("JOIN_CHANNELS_TEXT", "Join VIRALS").strip() or "📢 Join Viral Channel"
 
 # Join request TTL (hours converted to seconds; 0 = never expire until restart/clear)
 FORCE_SUB_REQUEST_TTL_SECONDS = int(float(os.getenv("FORCE_SUB_REQUEST_TTL_HOURS", "0") or 0) * 3600)
+CHANNEL_MAX_REFRESH_SECONDS = int(os.getenv("CHANNEL_MAX_REFRESH_SECONDS", "900") or 900)
 
 # Global in-memory caches
 _force_sub_id_cache: dict[str, int] = {}
 _force_sub_title_cache: dict[str, str] = {}
 _force_sub_url_cache: dict[str, str] = {}
+_channel_max_probe_ts: dict[str, float] = {}
+_channel_probe_locks: dict[str, asyncio.Lock] = {}
 
 # user_id -> {chat_id: timestamp} for pending join requests
 _join_requests: dict[int, dict[int, float]] = {}
@@ -531,8 +595,16 @@ def extract_terabox_link(text: str) -> str:
     return link
 
 
-def extract_diskwala_link(text: str) -> str:
+def extract_diskwala_link(text: str, message: Any = None) -> str:
     match = re.search(r"(?:https?://)?(?:www\.)?diskwala\.com/[^\s<>)\]]+", text or "", flags=re.IGNORECASE)
+    if not match and message:
+        entities = getattr(message, "entities", None) or []
+        for ent in entities:
+            url = getattr(ent, "url", None)
+            if url:
+                match = re.search(r"(?:https?://)?(?:www\.)?diskwala\.com/[^\s<>)\]]+", url, flags=re.IGNORECASE)
+                if match:
+                    break
     if not match:
         return ""
     link = match.group(0).rstrip(".,;:!?)\"']")
@@ -657,6 +729,7 @@ def parse_bot_configs() -> list[dict[str, Any]]:
             "session": os.getenv(f"BOT_SESSION_{idx}", f"diskfun_bot_{idx}").strip(),
             "bot_key": os.getenv(f"BOT_KEY_{idx}", "").strip().lstrip("@"),
             "library_channel": DISKWALA_LIBRARY_CHANNEL,
+            "categories": [dict(c) for c in DISKWALA_CATEGORIES],
             "forward_channel": DISKWALA_FORWARD_TEXT_CHANNEL,
             "start_post_id": DISKWALA_START_POST_ID,
             "library_max_id": DISKWALA_LIBRARY_MAX_ID,
@@ -736,26 +809,48 @@ async def init_mongo() -> None:
     await load_join_requests_from_mongo()
 
 
-async def set_channel_last_message(chat_id: int | str, message_id: int, username: str = "") -> None:
+async def set_channel_last_message(
+    chat_id: int | str,
+    message_id: int,
+    username: str = "",
+    force: bool = False,
+) -> None:
     keys = {chat_key(chat_id)}
     if username:
         keys.add(f"@{username.lstrip('@')}")
 
     if channels_col is None:
         for key in keys:
-            memory_channel_state[key] = max(int(message_id), int(memory_channel_state.get(key, 0)))
+            if force:
+                memory_channel_state[key] = int(message_id)
+            else:
+                memory_channel_state[key] = max(int(message_id), int(memory_channel_state.get(key, 0)))
         return
 
     now = utc_now()
     for key in keys:
-        await channels_col.update_one(
-            {"_id": key},
-            {
-                "$max": {"last_message_id": int(message_id)},
-                "$set": {"updated_at": now, "chat_id": chat_key(chat_id), "username": username or None},
-            },
-            upsert=True,
-        )
+        if force:
+            await channels_col.update_one(
+                {"_id": key},
+                {
+                    "$set": {
+                        "last_message_id": int(message_id),
+                        "updated_at": now,
+                        "chat_id": chat_key(chat_id),
+                        "username": username or None,
+                    },
+                },
+                upsert=True,
+            )
+        else:
+            await channels_col.update_one(
+                {"_id": key},
+                {
+                    "$max": {"last_message_id": int(message_id)},
+                    "$set": {"updated_at": now, "chat_id": chat_key(chat_id), "username": username or None},
+                },
+                upsert=True,
+            )
 
 
 async def get_channel_last_message(chat_id: int | str) -> int:
@@ -767,19 +862,178 @@ async def get_channel_last_message(chat_id: int | str) -> int:
     return int((doc or {}).get("last_message_id") or 0)
 
 
-async def get_max_library_message_id(channel_target: int | str = "", fallback_max: int = 0) -> int:
-    if fallback_max > 0:
-        return fallback_max
+async def detect_channel_max_message_id(
+    client: TelegramClient,
+    channel_target: int | str,
+    force_refresh: bool = False,
+) -> int:
+    """
+    Automatically probes a channel via get_messages (bot-safe, since GetHistoryRequest
+    is forbidden for bots) to find the latest message ID without manual /setmax.
+    """
+    if not channel_target or client is None:
+        return 0
+
+    target = parse_chat_id(str(channel_target))
+    key = chat_key(target)
+    lock = _channel_probe_locks.setdefault(key, asyncio.Lock())
+
+    async with lock:
+        cached = await get_channel_last_message(target)
+        last_ts = _channel_max_probe_ts.get(key, 0.0)
+        if not force_refresh and cached > 0 and (time.time() - last_ts) < 60.0:
+            return cached
+
+        try:
+            entity = await client.get_entity(target)
+        except Exception as exc:
+            logger.warning("Auto-detect max ID: could not resolve entity %s: %s", channel_target, exc)
+            return cached
+
+        async def _fetch_existing_ids(ids_list: list[int]) -> list[int]:
+            if not ids_list:
+                return []
+            for attempt in range(2):
+                try:
+                    msgs = await client.get_messages(entity, ids=ids_list)
+                    return [
+                        int(m.id)
+                        for m in msgs
+                        if m is not None and not getattr(m, "empty", False) and not isinstance(m, MessageEmpty)
+                    ]
+                except FloodWaitError as exc:
+                    if attempt == 0:
+                        await asyncio.sleep(exc.seconds)
+                        continue
+                    return []
+                except Exception as exc:
+                    logger.debug("Auto-detect probe failed for %s: %s", channel_target, exc)
+                    return []
+            return []
+
+        low = 0
+        high = 0
+
+        # 1. If we already have a cached max ID, try probing upward first (1 RPC call)
+        if cached > 0:
+            up_offsets = [0, 1, 2, 5, 12, 25, 60, 150, 350, 800, 2000, 5000, 12000, 30000, 75000]
+            up_milestones = [cached + off for off in up_offsets]
+            up_ids: list[int] = []
+            for m in up_milestones:
+                up_ids.extend((m, m + 1))
+            up_ids = sorted(set(up_ids))
+            up_hits = await _fetch_existing_ids(up_ids)
+            if up_hits:
+                low = max(up_hits)
+                for m in up_milestones:
+                    if m > low and m not in up_hits and (m + 1) not in up_hits:
+                        high = m - 1
+                        break
+                if high == 0:
+                    # Exceeded top upward milestone; expand exponentially
+                    step = 100000
+                    cur = up_milestones[-1] + step
+                    while cur < 10_000_000:
+                        step_hits = await _fetch_existing_ids([cur, cur + 1, cur + 2])
+                        if step_hits:
+                            low = max(step_hits)
+                            cur += step
+                            step *= 2
+                        else:
+                            high = cur - 1
+                            break
+
+        # 2. Full ladder probe from 1 if no cached hit (new channel or stale higher value)
+        if low == 0:
+            milestones = [
+                1, 5, 10, 20, 35, 60, 100, 160, 250, 400, 650, 1000,
+                1600, 2500, 4000, 6500, 10000, 15000, 20000, 25000,
+                35000, 50000, 75000, 100000, 150000, 250000, 400000, 600000, 900000,
+            ]
+            probe_ids: list[int] = []
+            for m in milestones:
+                probe_ids.extend((m, m + 1, m + 2))
+            probe_ids = sorted(set(probe_ids))
+            hits = await _fetch_existing_ids(probe_ids)
+            if not hits:
+                _channel_max_probe_ts[key] = time.time()
+                return 0
+            low = max(hits)
+            for m in milestones:
+                if m > low and not any((m + k) in hits for k in (0, 1, 2)):
+                    high = m - 1
+                    break
+            if high == 0:
+                cur = 1_200_000
+                while cur < 10_000_000:
+                    step_hits = await _fetch_existing_ids([cur, cur + 1, cur + 2])
+                    if step_hits:
+                        low = max(step_hits)
+                        cur = int(cur * 1.5)
+                    else:
+                        high = cur - 1
+                        break
+
+        # 3. Binary search between low and high using small windows (tolerates deleted gaps)
+        while high - low > 90:
+            mid = (low + high) // 2
+            window = list(range(mid, min(high + 1, mid + 15)))
+            window_hits = await _fetch_existing_ids(window)
+            if window_hits:
+                low = max(window_hits)
+            else:
+                high = mid - 1
+
+        if high > low:
+            final_hits = await _fetch_existing_ids(list(range(low, high + 1)))
+            if final_hits:
+                low = max(final_hits)
+
+        if low > 0:
+            await set_channel_last_message(
+                target,
+                low,
+                getattr(entity, "username", "") or "",
+                force=True,
+            )
+            memory_channel_state[key] = low
+            _channel_max_probe_ts[key] = time.time()
+        return low
+
+
+async def get_max_library_message_id(
+    channel_target: int | str = "",
+    fallback_max: int = 0,
+    client: TelegramClient | None = None,
+) -> int:
     target = channel_target or DISKWALA_LIBRARY_CHANNEL or TERABOX_LIBRARY_CHANNEL
     if not target:
-        return 0
-    return await get_channel_last_message(parse_chat_id(target))
+        return fallback_max
+    parsed = parse_chat_id(target)
+    key = chat_key(parsed)
+    cached = await get_channel_last_message(parsed)
+    last_ts = _channel_max_probe_ts.get(key, 0.0)
+
+    if client is not None and (cached <= 0 or (time.time() - last_ts) > CHANNEL_MAX_REFRESH_SECONDS):
+        detected = await detect_channel_max_message_id(client, target)
+        if detected > 0:
+            return detected
+
+    if cached > 0:
+        return cached
+    if fallback_max > 0:
+        return fallback_max
+    return 0
 
 
 async def set_library_max_message_id(channel_target: int | str, message_id: int) -> None:
     target = channel_target or DISKWALA_LIBRARY_CHANNEL or TERABOX_LIBRARY_CHANNEL
     if target:
-        await set_channel_last_message(parse_chat_id(target), int(message_id))
+        parsed = parse_chat_id(target)
+        key = chat_key(parsed)
+        await set_channel_last_message(parsed, int(message_id), force=True)
+        memory_channel_state[key] = int(message_id)
+        _channel_max_probe_ts[key] = time.time()
 
 
 def should_delete_user_after_failure(exc: Exception) -> bool:
@@ -828,6 +1082,7 @@ class BotRuntime:
         self.bot_key = config["bot_key"]
         self.session = config["session"]
         self.library_channel = config.get("library_channel", "")
+        self.categories: list[dict[str, Any]] = [dict(c) for c in (config.get("categories") or [])]
         self.forward_channel = config.get("forward_channel", "")
         self.start_post_id = config.get("start_post_id", 0)
         self.max_library_id = config.get("library_max_id", 0)
@@ -844,8 +1099,95 @@ class BotRuntime:
         self.bot_id = 0
         self.client = TelegramClient(self.session, API_ID, API_HASH)
         self.memory_users: set[int] = set()
+        self.user_categories: dict[int, str] = {}
         self.broadcast_jobs: dict[str, dict[str, Any]] = {}
         ALL_RUNTIMES.append(self)
+
+    # ----- category helpers -----
+    def has_categories(self) -> bool:
+        return bool(self.categories)
+
+    def get_category(self, key: str) -> dict[str, Any] | None:
+        if not key:
+            return None
+        for cat in self.categories:
+            if cat["key"] == key:
+                return cat
+        return None
+
+    def default_category(self) -> dict[str, Any] | None:
+        if not self.categories:
+            return None
+        return self.get_category("viral_video") or self.categories[0]
+
+    def get_all_library_targets(self) -> list[dict[str, Any]]:
+        targets: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        if self.categories:
+            for cat in self.categories:
+                ch = str(cat.get("channel") or "").strip()
+                if ch and ch not in seen:
+                    seen.add(ch)
+                    targets.append({
+                        "label": cat["name"],
+                        "channel": ch,
+                        "fallback_max": int(cat.get("fallback_max") or 0),
+                    })
+        if self.library_channel and self.library_channel not in seen:
+            seen.add(self.library_channel)
+            targets.append({
+                "label": f"library ({self.provider})",
+                "channel": self.library_channel,
+                "fallback_max": int(self.max_library_id or 0),
+            })
+        return targets
+
+    async def get_user_category(self, user_id: int) -> str:
+        uid = int(user_id)
+        cached = self.user_categories.get(uid)
+        if cached and self.get_category(cached):
+            return cached
+        if users_col is not None and self.bot_key_safe:
+            try:
+                doc = await users_col.find_one(
+                    {"user_id": uid},
+                    {f"bots.{self.bot_key_safe}.category": 1},
+                )
+                cat_key = (((doc or {}).get("bots") or {}).get(self.bot_key_safe) or {}).get("category", "")
+                if cat_key and self.get_category(cat_key):
+                    self.user_categories[uid] = cat_key
+                    return cat_key
+            except Exception as exc:
+                logger.debug("Could not read user category from Mongo: %s", exc)
+        return ""
+
+    async def set_user_category(self, user_id: int, cat_key: str) -> None:
+        uid = int(user_id)
+        if not self.get_category(cat_key):
+            return
+        self.user_categories[uid] = cat_key
+        if users_col is not None and self.bot_key_safe:
+            try:
+                await users_col.update_one(
+                    {"user_id": uid},
+                    {"$set": {f"bots.{self.bot_key_safe}.category": cat_key, "updated_at": utc_now()}},
+                    upsert=True,
+                )
+            except Exception as exc:
+                logger.debug("Could not save user category to Mongo: %s", exc)
+
+    def build_category_rows(self, callback_prefix: str = "cat_switch", active_key: str = "") -> list:
+        rows: list = []
+        row: list = []
+        for cat in self.categories:
+            label = f"✅ {cat['name']}" if (active_key and cat["key"] == active_key) else cat["name"]
+            row.append(Button.inline(label, f"{callback_prefix}:{cat['key']}".encode()))
+            if len(row) == 2:
+                rows.append(row)
+                row = []
+        if row:
+            rows.append(row)
+        return rows
 
     def format_caption(self, target_link: str, source_text: str = "") -> str:
         if self.provider == "diskwala":
@@ -886,18 +1228,26 @@ class BotRuntime:
         return "\n\n".join(parts)
 
     # ----- keyboards -----
-    def video_action_keyboard(self, action_text: str) -> list:
+    def video_action_keyboard(self, action_text: str, include_view_other: bool = False) -> list:
         rows = [[Button.inline(action_text, b"video")]]
+        if include_view_other and self.has_categories():
+            rows.append([Button.inline(VIEW_OTHER_TEXT, b"view_other")])
         offers = get_runtime_offer_channels()
         for channel in offers:
             rows.append([Button.url(channel["text"], channel["url"])])
         return rows
 
     def start_keyboard(self) -> list:
+        if self.has_categories():
+            rows = self.build_category_rows(callback_prefix="cat_start")
+            offers = get_runtime_offer_channels()
+            for channel in offers:
+                rows.append([Button.url(channel["text"], channel["url"])])
+            return rows
         return self.video_action_keyboard(WATCH_VIDEO_TEXT)
 
     def video_keyboard(self) -> list:
-        return self.video_action_keyboard(WATCH_NEXT_TEXT)
+        return self.video_action_keyboard(WATCH_NEXT_TEXT, include_view_other=self.has_categories())
 
     def main_reply_keyboard(self) -> list:
         join_btn = get_runtime_join_channels_text()
@@ -1202,6 +1552,21 @@ class BotRuntime:
     async def send_main_reply_keyboard(self, chat_id: int) -> None:
         await self.client.send_message(chat_id, "👇 Menu", buttons=self.main_reply_keyboard())
 
+    async def send_category_picker(self, chat_id: int, user_id: int | None = None, prompt: str = "") -> None:
+        if not self.has_categories():
+            await self.send_random_video(chat_id, user_id)
+            return
+        active_key = await self.get_user_category(int(user_id or chat_id))
+        active_cat = self.get_category(active_key)
+        current_line = f"Current: **{active_cat['name']}**\n\n" if active_cat else ""
+        text = prompt or (
+            "📂 **Choose Category**\n\n"
+            f"{current_line}"
+            "Tap any category below to switch and get a post:"
+        )
+        rows = self.build_category_rows(callback_prefix="cat_switch", active_key=active_key)
+        await self.client.send_message(chat_id, text, buttons=rows)
+
     async def send_start(self, event) -> None:
         chat_id = event.chat_id
         await self.save_user_from_event(event)
@@ -1227,14 +1592,19 @@ class BotRuntime:
                 logger.warning("[%s] Could not copy /start post: %s", self.bot_key, exc)
 
         service_label = "Terabox" if self.provider == "terabox" else "Diskwala"
+        welcome_text = (
+            f"👋 Welcome!\n\nChoose a category below to get a random {service_label} video:"
+            if self.has_categories()
+            else f"👋 Welcome!\n\nJoin the channel and tap Watch Video to get a random {service_label} video."
+        )
         await self.client.send_message(
             chat_id,
-            f"👋 Welcome!\n\nJoin the channel and tap Watch Video to get a random {service_label} video.",
+            welcome_text,
             buttons=self.start_keyboard(),
         )
         await self.send_main_reply_keyboard(chat_id)
 
-    async def send_random_video(self, chat_id: int, user_id: int | None = None) -> None:
+    async def send_random_video(self, chat_id: int, user_id: int | None = None, category_key: str = "") -> None:
         target_uid = int(user_id or chat_id)
         if user_id:
             await self.save_user(user_id)
@@ -1245,23 +1615,38 @@ class BotRuntime:
             await self.send_force_sub_prompt(int(chat_id), missing)
             return
 
-        if not self.library_channel:
+        active_cat: dict[str, Any] | None = None
+        if self.has_categories():
+            chosen_key = category_key or await self.get_user_category(target_uid)
+            active_cat = self.get_category(chosen_key) or self.default_category()
+            target_channel = active_cat["channel"] if active_cat else self.library_channel
+            fallback_max = int(active_cat.get("fallback_max") or 0) if active_cat else self.max_library_id
+            min_config_start = 1
+        else:
+            target_channel = self.library_channel
+            fallback_max = self.max_library_id
+            min_config_start = self.start_post_id
+
+        if not target_channel:
             await self.client.send_message(
                 chat_id,
                 f"⚠️ Library channel is not configured for {self.provider} bot.",
             )
             return
 
-        max_message_id = await get_max_library_message_id(self.library_channel, self.max_library_id)
+        max_message_id = await get_max_library_message_id(target_channel, fallback_max, client=self.client)
         if max_message_id <= 0:
+            cat_name = active_cat["name"] if active_cat else self.provider
+            buttons = self.build_category_rows("cat_switch", active_key=active_cat["key"]) if active_cat else None
             await self.client.send_message(
                 chat_id,
-                f"⚠️ Library max id is missing for {self.provider} channel. Admin can set it with /setmax 20000.",
+                f"⚠️ No posts detected yet in **{cat_name}**. Please make sure the bot is admin and posts exist in the channel.",
+                buttons=buttons,
             )
             return
 
-        library_chat_id = parse_chat_id(self.library_channel)
-        min_message_id = max(1, self.start_post_id) if (self.start_post_id and self.start_post_id < max_message_id) else 1
+        library_chat_id = parse_chat_id(target_channel)
+        min_message_id = max(1, min_config_start) if (min_config_start and min_config_start < max_message_id) else 1
 
         for _ in range(max(1, RANDOM_VIDEO_RETRIES)):
             message_id = random.randint(min_message_id, max_message_id)
@@ -1271,7 +1656,7 @@ class BotRuntime:
                 await asyncio.sleep(exc.seconds)
                 continue
             except Exception as exc:
-                logger.warning("[%s] Random message lookup failed for %s: %s", self.bot_key, message_id, exc)
+                logger.warning("[%s] Random message lookup failed for %s (%s): %s", self.bot_key, message_id, target_channel, exc)
                 continue
 
             if not source_message or getattr(source_message, "empty", False) or isinstance(source_message, MessageEmpty):
@@ -1280,9 +1665,10 @@ class BotRuntime:
             source_text = source_message.raw_text or source_message.message or ""
 
             if self.provider == "diskwala":
-                if not source_message.media:
+                is_real_media = bool(source_message.media and not isinstance(source_message.media, MessageMediaWebPage))
+                if not is_real_media:
                     continue
-                diskwala_link = extract_diskwala_link(source_text)
+                diskwala_link = extract_diskwala_link(source_text, source_message)
                 if not diskwala_link:
                     continue
                 caption_text = self.format_caption(diskwala_link, source_text)
@@ -1347,48 +1733,72 @@ class BotRuntime:
                     logger.warning("[%s] Terabox post send failed: %s", self.bot_key, exc)
                     break
 
-        fail_msg = (
-            "😕 Could not find a random media post with a Diskwala link right now. Please try again."
-            if self.provider == "diskwala"
-            else "😕 Could not find a random Terabox post right now. Please try again."
-        )
-        await self.client.send_message(chat_id, fail_msg)
+        if self.has_categories() and active_cat:
+            fail_msg = f"😕 Could not find a random media post in **{active_cat['name']}** right now. Try again or switch category:"
+            fail_buttons = [[Button.inline("🔄 Try Again", b"video")]] + self.build_category_rows("cat_switch", active_key=active_cat["key"])
+            await self.client.send_message(chat_id, fail_msg, buttons=fail_buttons)
+        else:
+            fail_msg = (
+                "😕 Could not find a random media post with a Diskwala link right now. Please try again."
+                if self.provider == "diskwala"
+                else "😕 Could not find a random Terabox post right now. Please try again."
+            )
+            await self.client.send_message(chat_id, fail_msg)
 
     # ----- broadcast -----
-    def broadcast_text(self, stats: dict[str, int], running: bool = True) -> str:
-        status = "🚀 Broadcast running" if running else "✅ Broadcast finished"
+    def broadcast_text(self, stats: dict[str, Any], running: bool = True) -> str:
+        pin_suffix = " (Pinned)" if stats.get("pin") else ""
+        status = f"🚀 Broadcast{pin_suffix} running" if running else f"✅ Broadcast{pin_suffix} finished"
         if stats.get("cancelled"):
-            status = "🛑 Broadcast cancelled"
+            status = f"🛑 Broadcast{pin_suffix} cancelled"
         elapsed = max(1, int(time.time() - stats["started_at"]))
         speed = stats["done"] / elapsed
+        pinned_line = f"📌 Pinned: {stats.get('pinned', 0)}\n" if stats.get("pin") else ""
         return (
             f"{status}\n\n"
             f"🤖 Bot: @{self.bot_username or self.bot_key}\n"
             f"👥 Total: {stats['total']}\n"
             f"📨 Done: {stats['done']}\n"
             f"✅ Sent: {stats['sent']}\n"
+            f"{pinned_line}"
             f"❌ Failed: {stats['failed']}\n"
             f"🗑 Deleted: {stats['deleted']}\n"
             f"⚡ Speed: {speed:.1f}/sec"
         )
 
-    async def copy_or_send_broadcast(self, target_user_id: int, source: dict) -> None:
+    async def copy_or_send_broadcast(self, target_user_id: int, source: dict) -> Any:
         if source["type"] == "copy":
-            await self.client.send_message(target_user_id, source["message"])
-            return
-        await self.client.send_message(target_user_id, source["text"])
+            return await self.client.send_message(target_user_id, source["message"])
+        return await self.client.send_message(target_user_id, source["text"])
 
-    async def run_broadcast(self, admin_chat_id: int, status_message_id: int, source: dict) -> None:
+    async def _pin_broadcast_message(self, user_id: int, message_id: int) -> bool:
+        try:
+            await self.client.pin_message(user_id, message_id, notify=False, pm_oneside=False)
+            return True
+        except FloodWaitError as exc:
+            await asyncio.sleep(exc.seconds)
+            try:
+                await self.client.pin_message(user_id, message_id, notify=False, pm_oneside=False)
+                return True
+            except Exception:
+                return False
+        except Exception as exc:
+            logger.debug("[%s] Pin failed for user %s: %s", self.bot_key, user_id, exc)
+            return False
+
+    async def run_broadcast(self, admin_chat_id: int, status_message_id: int, source: dict, pin: bool = False) -> None:
         job_id = str(status_message_id)
         cancel_event = asyncio.Event()
-        stats = {
+        stats: dict[str, Any] = {
             "started_at": int(time.time()),
             "total": await self.count_users(),
             "done": 0,
             "sent": 0,
+            "pinned": 0,
             "failed": 0,
             "deleted": 0,
             "cancelled": 0,
+            "pin": pin,
         }
         self.broadcast_jobs[job_id] = {"cancel": cancel_event, "stats": stats}
 
@@ -1400,13 +1810,21 @@ class BotRuntime:
                     break
 
                 try:
-                    await self.copy_or_send_broadcast(user_id, source)
+                    sent_msg = await self.copy_or_send_broadcast(user_id, source)
                     stats["sent"] += 1
+                    if pin and sent_msg:
+                        msg_id = getattr(sent_msg, "id", None)
+                        if msg_id and await self._pin_broadcast_message(user_id, msg_id):
+                            stats["pinned"] += 1
                 except FloodWaitError as exc:
                     await asyncio.sleep(exc.seconds)
                     try:
-                        await self.copy_or_send_broadcast(user_id, source)
+                        sent_msg = await self.copy_or_send_broadcast(user_id, source)
                         stats["sent"] += 1
+                        if pin and sent_msg:
+                            msg_id = getattr(sent_msg, "id", None)
+                            if msg_id and await self._pin_broadcast_message(user_id, msg_id):
+                                stats["pinned"] += 1
                     except USER_GONE_ERRORS:
                         await self.remove_user(user_id)
                         stats["deleted"] += 1
@@ -1446,7 +1864,7 @@ class BotRuntime:
                 pass
             self.broadcast_jobs.pop(job_id, None)
 
-    async def start_broadcast(self, event) -> None:
+    async def start_broadcast(self, event, pin: bool = False) -> None:
         chat_id = event.chat_id
         if event.sender_id not in OWNER_CHAT_IDS:
             await self.client.send_message(chat_id, "Only owner can broadcast.")
@@ -1464,16 +1882,18 @@ class BotRuntime:
                 source = {"type": "text", "text": text}
 
         if source is None:
-            await self.client.send_message(chat_id, "📣 Reply to a post with /broadcast, or use /broadcast your message.")
+            cmd_name = "/broadcastpin" if pin else "/broadcast"
+            await self.client.send_message(chat_id, f"📣 Reply to a post with {cmd_name}, or use {cmd_name} your message.")
             return
 
         total = await self.count_users()
+        label = "🚀 Broadcast & Pin starting" if pin else "🚀 Broadcast starting"
         status = await self.client.send_message(
             chat_id,
-            f"🚀 Broadcast starting\n\n🤖 Bot: @{self.bot_username or self.bot_key}\n👥 Users: {total}",
+            f"{label}\n\n🤖 Bot: @{self.bot_username or self.bot_key}\n👥 Users: {total}",
             buttons=cancel_keyboard("pending"),
         )
-        asyncio.create_task(self.run_broadcast(chat_id, status.id, source))
+        asyncio.create_task(self.run_broadcast(chat_id, status.id, source, pin=pin))
 
     # ----- handlers -----
     async def handle_callback(self, event) -> None:
@@ -1499,6 +1919,62 @@ class BotRuntime:
             await self.send_random_video(chat_id, user_id)
             return
 
+        # 1b. View Other button callback -> show all categories (2 per row)
+        if data == "view_other":
+            is_sub, missing = await self.check_user_subscription(user_id)
+            if not is_sub:
+                try:
+                    await event.answer("⚠️ Please join our channel(s) first!", alert=True)
+                except Exception:
+                    pass
+                await self.send_force_sub_prompt(chat_id, missing)
+                return
+
+            try:
+                await event.answer("📂 Choose a category")
+            except Exception:
+                pass
+            await self.send_category_picker(chat_id, user_id)
+            return
+
+        # 1c. Category selection callback (/start or View Other picker)
+        if data.startswith("cat_start:") or data.startswith("cat_switch:"):
+            is_switch = data.startswith("cat_switch:")
+            cat_key = data.split(":", 1)[1]
+            cat = self.get_category(cat_key)
+            if not cat:
+                try:
+                    await event.answer("⚠️ Category not found.", alert=True)
+                except Exception:
+                    pass
+                return
+
+            await self.save_user_from_event(event)
+            await self.set_user_category(user_id, cat_key)
+
+            is_sub, missing = await self.check_user_subscription(user_id)
+            if not is_sub:
+                try:
+                    await event.answer("⚠️ Please join our channel(s) first to watch videos!", alert=True)
+                except Exception:
+                    pass
+                await self.send_force_sub_prompt(chat_id, missing)
+                return
+
+            try:
+                await event.answer(f"📂 {cat['name']}...")
+            except Exception:
+                pass
+
+            if is_switch:
+                try:
+                    await event.delete()
+                except Exception:
+                    pass
+
+            await self.send_random_video(chat_id, user_id, category_key=cat_key)
+            return
+
         # 2. Check Joined verification button callback
         if data == "check_join":
             is_sub, missing = await self.check_user_subscription(user_id)
@@ -1508,10 +1984,13 @@ class BotRuntime:
                 except Exception:
                     pass
                 try:
-                    await event.edit("🎉 **Verification successful! Loading your video now...**", buttons=None)
+                    await event.edit("🎉 **Verification successful!**", buttons=None)
                 except Exception:
                     pass
-                await self.send_random_video(chat_id, user_id)
+                if self.has_categories() and not await self.get_user_category(user_id):
+                    await self.send_category_picker(chat_id, user_id, prompt="📂 **Choose a Category to Watch:**")
+                else:
+                    await self.send_random_video(chat_id, user_id)
                 return
             else:
                 try:
@@ -1958,6 +2437,13 @@ class BotRuntime:
                 f"✅ Library max message id saved for {self.provider} ({self.library_channel}): {int(sub_payload)}",
             )
 
+        elif sub_cmd == "refreshmax":
+            lines = ["🔄 **Refreshed Channel Ranges:**\n"]
+            for t in self.get_all_library_targets():
+                detected = await detect_channel_max_message_id(self.client, t["channel"], force_refresh=True)
+                lines.append(f"• **{t['label']}** (`{t['channel']}`): `{detected}`")
+            await self.client.send_message(chat_id, "\n".join(lines))
+
         elif sub_cmd in ("stats", "status"):
             text_out, buttons = await build_admin_stats_message_and_keyboard()
             await self.client.send_message(chat_id, text_out, buttons=buttons)
@@ -1974,6 +2460,9 @@ class BotRuntime:
         elif sub_cmd in ("help", "commands"):
             text_out, buttons = build_admin_help_message_and_keyboard()
             await self.client.send_message(chat_id, text_out, buttons=buttons)
+
+        elif sub_cmd in ("broadcast", "broadcastpin", "broadcast_pin"):
+            await self.start_broadcast(event, pin=(sub_cmd in ("broadcastpin", "broadcast_pin")))
 
         else:
             await self.client.send_message(
@@ -1995,32 +2484,48 @@ class BotRuntime:
             await self.send_offer_channel(chat_id, matched_offer)
             return
 
+        join_btn_text = get_runtime_join_channels_text()
+
         if cmd == "start":
             await self.send_start(event)
-        elif cmd == "video":
+        elif cmd == "video" or normalized_text in {WATCH_VIDEO_TEXT, WATCH_NEXT_TEXT}:
             await self.save_user_from_event(event)
             is_sub, missing = await self.check_user_subscription(from_user_id)
             if not is_sub:
                 await self.send_force_sub_prompt(chat_id, missing)
                 return
-            await self.send_random_video(chat_id, from_user_id)
-        join_btn_text = get_runtime_join_channels_text()
-        if normalized_text in {join_btn_text, JOIN_CHANNELS_TEXT, "Join VIRALS", "📢 Join Viral Channel"}:
+            if self.has_categories():
+                cat_key = await self.get_user_category(from_user_id)
+                if not cat_key:
+                    await self.send_category_picker(chat_id, from_user_id, prompt="📂 **Choose a Category to Watch:**")
+                    return
+                await self.send_random_video(chat_id, from_user_id, category_key=cat_key)
+            else:
+                await self.send_random_video(chat_id, from_user_id)
+        elif cmd in ("category", "categories", "switch") or normalized_text in {VIEW_OTHER_TEXT, "View Other", "📂 View Other"}:
+            await self.save_user_from_event(event)
+            is_sub, missing = await self.check_user_subscription(from_user_id)
+            if not is_sub:
+                await self.send_force_sub_prompt(chat_id, missing)
+                return
+            await self.send_category_picker(chat_id, from_user_id)
+        elif normalized_text in {join_btn_text, JOIN_CHANNELS_TEXT, "Join VIRALS", "📢 Join Viral Channel"}:
             await self.send_start(event)
-        elif normalized_text in {WATCH_VIDEO_TEXT, WATCH_NEXT_TEXT}:
-            await self.save_user_from_event(event)
-            is_sub, missing = await self.check_user_subscription(from_user_id)
-            if not is_sub:
-                await self.send_force_sub_prompt(chat_id, missing)
-                return
-            await self.send_random_video(chat_id, from_user_id)
         elif cmd == "broadcast":
-            await self.start_broadcast(event)
+            await self.start_broadcast(event, pin=False)
+        elif cmd in ("broadcastpin", "broadcast_pin"):
+            await self.start_broadcast(event, pin=True)
         elif cmd == "admin":
             if from_user_id not in OWNER_CHAT_IDS:
                 await self.client.send_message(chat_id, "⛔ You are not authorized to use /admin.")
                 return
             await self.handle_admin_command(event, chat_id, text)
+        elif cmd == "refreshmax" and from_user_id in OWNER_CHAT_IDS:
+            lines = ["🔄 **Refreshed Channel Ranges:**\n"]
+            for t in self.get_all_library_targets():
+                detected = await detect_channel_max_message_id(self.client, t["channel"], force_refresh=True)
+                lines.append(f"• **{t['label']}** (`{t['channel']}`): `{detected}`")
+            await self.client.send_message(chat_id, "\n".join(lines))
         elif cmd == "setmax" and from_user_id in OWNER_CHAT_IDS:
             payload = command_payload(text)
             if not payload.isdigit() or int(payload) <= 0:
@@ -2040,24 +2545,24 @@ class BotRuntime:
                 f"📊 Users started for @{self.bot_username or self.bot_key} [{self.provider}]: {await self.count_users()}",
             )
         elif cmd == "stats" and from_user_id in OWNER_CHAT_IDS:
-            max_id = await get_max_library_message_id(self.library_channel, self.max_library_id) if self.library_channel else 0
-            await self.client.send_message(
-                chat_id,
-                (
-                    f"📊 Users for @{self.bot_username or self.bot_key} [{self.provider}]: {await self.count_users()}\n"
-                    f"📁 Library channel: {self.library_channel}\n"
-                    f"🔢 Library max id: {max_id}"
-                ),
-            )
+            lines = [f"📊 Users for @{self.bot_username or self.bot_key} [{self.provider}]: {await self.count_users()}"]
+            for t in self.get_all_library_targets():
+                max_id = await get_max_library_message_id(t["channel"], t["fallback_max"], client=self.client)
+                lines.append(f"📁 {t['label']} (`{t['channel']}`): max id `{max_id}`")
+            await self.client.send_message(chat_id, "\n".join(lines))
 
     def register_handlers(self) -> None:
         @self.client.on(events.NewMessage(incoming=True))
         async def on_new_message(event):
             try:
                 if event.is_channel and not event.is_group:
-                    library_chat_id = parse_chat_id(self.library_channel) if self.library_channel else None
-                    forward_chat_id = parse_chat_id(self.forward_channel) if self.forward_channel else None
-                    monitored_chats = {c for c in (library_chat_id, forward_chat_id) if c}
+                    monitored_chats = {
+                        parse_chat_id(t["channel"])
+                        for t in self.get_all_library_targets()
+                        if t.get("channel")
+                    }
+                    if self.forward_channel:
+                        monitored_chats.add(parse_chat_id(self.forward_channel))
                     if event.chat_id in monitored_chats:
                         chat = await event.get_chat()
                         await set_channel_last_message(event.chat_id, event.id, getattr(chat, "username", "") or "")
@@ -2117,17 +2622,20 @@ class BotRuntime:
                 )
 
     async def resolve_peers_before_run(self) -> None:
-        targets = []
-        if self.library_channel:
-            targets.append((parse_chat_id(self.library_channel), f"library ({self.provider})"))
+        targets: list[tuple[int | str, str, bool]] = []
+        for t in self.get_all_library_targets():
+            targets.append((parse_chat_id(t["channel"]), t["label"], True))
         if self.forward_channel:
-            targets.append((parse_chat_id(self.forward_channel), f"forward ({self.provider})"))
+            targets.append((parse_chat_id(self.forward_channel), f"forward ({self.provider})", False))
 
-        for target, name in targets:
+        for target, name, is_library in targets:
             for attempt in range(5):
                 try:
                     await self.client.get_entity(target)
                     logger.info("[%s] Resolved %s channel peer.", self.bot_key, name)
+                    if is_library:
+                        detected = await detect_channel_max_message_id(self.client, target)
+                        logger.info("[%s] Auto-detected max message id for %s (%s): %s", self.bot_key, name, target, detected)
                     break
                 except Exception as exc:
                     logger.warning("[%s] %s channel peer resolve attempt %s/5 failed: %s", self.bot_key, name, attempt + 1, exc)
@@ -2366,10 +2874,12 @@ def build_admin_help_message_and_keyboard() -> tuple[str, list]:
         "**🔗 Links & Misc:**",
         "• `/admin settutorial <url>` - Set tutorial URL",
         "• `/admin settrending <url>` - Set trending URL",
+        "• `/admin refreshmax` - Auto-detect latest message IDs for all channels",
         "• `/admin setmax <number>` - Set library max message ID",
         "• `/admin stats` - View network stats",
         "• `/admin clearjoinrequests` - Clear cached join requests",
         "• `/broadcast` - Broadcast message to all users",
+        "• `/broadcastpin` - Broadcast message and pin it in user chats",
     ]
     buttons = [[Button.inline("🔙 Back to Admin", b"admin:main")]]
     return "\n".join(lines), buttons
@@ -2401,8 +2911,12 @@ async def main() -> None:
     diskwala_count = sum(1 for c in bot_configs if c["provider"] == "diskwala")
     terabox_count = sum(1 for c in bot_configs if c["provider"] == "terabox")
 
-    if diskwala_count > 0 and not any(c["library_channel"] for c in bot_configs if c["provider"] == "diskwala"):
-        raise RuntimeError("LIBRARY_TELEGRAM_CHANNEL is required in .env for Diskwala bots")
+    if diskwala_count > 0 and not any(
+        c.get("library_channel") or c.get("categories")
+        for c in bot_configs
+        if c["provider"] == "diskwala"
+    ):
+        raise RuntimeError("LIBRARY_TELEGRAM_CHANNEL or DISKWALA_CATEGORIES is required in .env for Diskwala bots")
 
     if terabox_count > 0 and not any(c["library_channel"] for c in bot_configs if c["provider"] == "terabox"):
         raise RuntimeError("TERABOX_LIBRARY_CHANNEL is required in .env for Terabox bots")
