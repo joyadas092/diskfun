@@ -99,6 +99,7 @@ DISKWALA_LIBRARY_MAX_ID = int(
 )
 TUTORIAL_URL = os.getenv("TUTORIAL_URL", "https://t.me/howdisk/2").strip()
 TRENDING_URL = os.getenv("TRENDING_URL", "bitly.cx/diskwala").strip()
+TRENDING_TEXT = os.getenv("TRENDING_TEXT", "😉**Must Try Terabox Virals 👇**").strip()
 
 DEFAULT_DISKWALA_CATEGORIES = [
     {"key": "nicks_indian", "name": "🇮🇳 Nicks Indian", "channel": "-1005909961873", "fallback_max": 0},
@@ -179,9 +180,12 @@ SEND_SOURCE_MEDIA = os.getenv("SEND_SOURCE_MEDIA", "false").strip().lower() in (
 USE_SOURCE_CAPTION = os.getenv("USE_SOURCE_CAPTION", "false").strip().lower() in ("true", "1", "yes")
 
 # Diskly shared channel configs
+DEFAULT_DISKLY_BOT_TOKEN = "8844417012:AAGDlKw_VSYyVSWQrTFeGAY662-3exPutpE"
+DISKLY_ENABLED = os.getenv("DISKLY_ENABLED", "true").strip().lower() in ("true", "1", "yes")
 DISKLY_LIBRARY_CHANNEL = (
     os.getenv("DISKLY_LIBRARY_CHANNEL", "").strip()
     or os.getenv("DISKLY_LIBRARY_TELEGRAM_CHANNEL", "").strip()
+    or "-1005776427460"
 )
 DISKLY_FORWARD_TEXT_CHANNEL = (
     os.getenv("DISKLY_FORWARD_TEXT_CHANNEL", "").strip()
@@ -351,6 +355,7 @@ RUNTIME_SETTINGS: dict[str, Any] = {
     "header_text": HEADER_TEXT,
     "tutorial_url": TUTORIAL_URL,
     "trending_url": TRENDING_URL,
+    "trending_text": TRENDING_TEXT,
 }
 
 mongo_client = None
@@ -446,6 +451,10 @@ def get_runtime_tutorial_url() -> str:
 
 def get_runtime_trending_url() -> str:
     return RUNTIME_SETTINGS.get("trending_url") or TRENDING_URL or "bitly.cx/diskwala"
+
+
+def get_runtime_trending_text() -> str:
+    return RUNTIME_SETTINGS.get("trending_text") or TRENDING_TEXT or "😉**Must Try Terabox Virals 👇**"
 
 
 def get_runtime_join_channels_text() -> str:
@@ -840,6 +849,8 @@ def parse_bot_configs() -> list[dict[str, Any]]:
                 break
             raw_diskly.append(t)
             idx += 1
+    if not raw_diskly and DISKLY_ENABLED and DEFAULT_DISKLY_BOT_TOKEN:
+        raw_diskly.append(DEFAULT_DISKLY_BOT_TOKEN)
 
     for idx, token in enumerate(raw_diskly, start=1):
         configs.append({
@@ -1277,6 +1288,7 @@ class BotRuntime:
         if self.provider == "diskwala":
             tutorial = get_runtime_tutorial_url() or self.tutorial_url or "https://t.me/howdisk/2"
             trending = get_runtime_trending_url() or self.trending_url or "bitly.cx/diskwala"
+            trending_heading = get_runtime_trending_text()
             footer = get_runtime_footer("diskwala")
             base = (
                 "🎬 **Vdo 😍**\n\n"
@@ -1284,7 +1296,7 @@ class BotRuntime:
                 f"{target_link}\n\n"
                 "**🤔 How to Open Links? | लिंक कैसे खोलें 👇**\n"
                 f"[📖 View Tutorial]({tutorial})\n\n"
-                "😉**Must Try Terabox Virals 👇**\n"
+                f"{trending_heading}\n"
                 f"{trending}\n"
                 f"{trending}"
             )
@@ -2537,13 +2549,40 @@ class BotRuntime:
             await save_runtime_settings()
             await self.client.send_message(chat_id, f"✅ Tutorial URL updated to: `{sub_payload}`")
 
-        elif sub_cmd == "settrending":
+        elif sub_cmd in ("settrending", "settrendingblock"):
             if not sub_payload:
-                await self.client.send_message(chat_id, "Usage: `/admin settrending <url>`")
+                await self.client.send_message(
+                    chat_id,
+                    "Usage:\n"
+                    "• `/admin settrending <url>`\n"
+                    "• `/admin settrending <heading_text> | <url>` (updates both together!)",
+                )
                 return
-            RUNTIME_SETTINGS["trending_url"] = sub_payload
+            if "|" in sub_payload:
+                t_text, t_url = [p.strip() for p in sub_payload.split("|", 1)]
+                if t_text:
+                    RUNTIME_SETTINGS["trending_text"] = t_text
+                if t_url:
+                    RUNTIME_SETTINGS["trending_url"] = t_url
+                await save_runtime_settings()
+                await self.client.send_message(
+                    chat_id,
+                    f"✅ Trending block updated!\n\n"
+                    f"📝 **Text:** {get_runtime_trending_text()}\n"
+                    f"🔗 **URL:** `{get_runtime_trending_url()}`",
+                )
+            else:
+                RUNTIME_SETTINGS["trending_url"] = sub_payload
+                await save_runtime_settings()
+                await self.client.send_message(chat_id, f"✅ Trending URL updated to: `{sub_payload}`")
+
+        elif sub_cmd == "settrendingtext":
+            if not sub_payload:
+                await self.client.send_message(chat_id, "Usage: `/admin settrendingtext <text>`")
+                return
+            RUNTIME_SETTINGS["trending_text"] = sub_payload
             await save_runtime_settings()
-            await self.client.send_message(chat_id, f"✅ Trending URL updated to: `{sub_payload}`")
+            await self.client.send_message(chat_id, f"✅ Trending heading text updated to:\n{sub_payload}")
 
         elif sub_cmd in ("setmax", "maxids"):
             await self.handle_setmax_command(chat_id, sub_payload)
@@ -3048,15 +3087,19 @@ async def build_admin_maxids_message_and_keyboard() -> tuple[str, list]:
 
 def build_admin_links_message_and_keyboard() -> tuple[str, list]:
     tut = get_runtime_tutorial_url()
+    trend_text = get_runtime_trending_text()
     trend = get_runtime_trending_url()
 
     lines = [
         "🔗 **Tutorial & Trending Links**\n",
         f"• **Tutorial URL:**\n`{tut}`\n",
+        f"• **Trending Heading:**\n{trend_text}\n",
         f"• **Trending URL:**\n`{trend}`\n",
         "**Quick Commands:**",
         "• `/admin settutorial <url>`",
         "• `/admin settrending <url>`",
+        "• `/admin settrendingtext <heading>`",
+        "• `/admin settrending <heading> | <url>` (change both together)",
     ]
     buttons = [[Button.inline("🔙 Back to Admin", b"admin:main")]]
     return "\n".join(lines), buttons
@@ -3119,6 +3162,8 @@ def build_admin_help_message_and_keyboard() -> tuple[str, list]:
         "**🔗 Links & Misc:**",
         "• `/admin settutorial <url>` - Set tutorial URL",
         "• `/admin settrending <url>` - Set trending URL",
+        "• `/admin settrendingtext <text>` - Set trending heading text",
+        "• `/admin settrending <heading> | <url>` - Change trending text & URL together",
         "• `/admin refreshmax` - Auto-detect latest message IDs for all channels",
         "• `/admin maxids` - View all library channels & max IDs",
         "• `/admin setmax [target|all] <number>` - Set library max message ID",
