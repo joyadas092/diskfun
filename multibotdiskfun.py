@@ -194,7 +194,7 @@ DISKLY_FORWARD_TEXT_CHANNEL = (
 DISKLY_START_POST_ID = int(os.getenv("DISKLY_START_POST_MESSAGE_ID", "0") or 0)
 DISKLY_LIBRARY_MAX_ID = int(os.getenv("DISKLY_LIBRARY_MAX_MESSAGE_ID", "0") or 0)
 DISKLY_LINK_PREVIEW = os.getenv("DISKLY_LINK_PREVIEW", os.getenv("LINK_PREVIEW", "true")).strip().lower() in ("true", "1", "yes")
-DISKLY_SEND_SOURCE_MEDIA = os.getenv("DISKLY_SEND_SOURCE_MEDIA", os.getenv("SEND_SOURCE_MEDIA", "false")).strip().lower() in ("true", "1", "yes")
+DISKLY_SEND_SOURCE_MEDIA = os.getenv("DISKLY_SEND_SOURCE_MEDIA", "true").strip().lower() in ("true", "1", "yes")
 DISKLY_USE_SOURCE_CAPTION = os.getenv("DISKLY_USE_SOURCE_CAPTION", os.getenv("USE_SOURCE_CAPTION", "false")).strip().lower() in ("true", "1", "yes")
 
 # Database & shared settings
