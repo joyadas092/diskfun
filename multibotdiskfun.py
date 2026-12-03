@@ -178,6 +178,21 @@ HEADER_TEXT = os.getenv("HEADER_TEXT", "🎬 **Vdo 😍**\n\n**🔗🔗यह �
 SEND_SOURCE_MEDIA = os.getenv("SEND_SOURCE_MEDIA", "false").strip().lower() in ("true", "1", "yes")
 USE_SOURCE_CAPTION = os.getenv("USE_SOURCE_CAPTION", "false").strip().lower() in ("true", "1", "yes")
 
+# Diskly shared channel configs
+DISKLY_LIBRARY_CHANNEL = (
+    os.getenv("DISKLY_LIBRARY_CHANNEL", "").strip()
+    or os.getenv("DISKLY_LIBRARY_TELEGRAM_CHANNEL", "").strip()
+)
+DISKLY_FORWARD_TEXT_CHANNEL = (
+    os.getenv("DISKLY_FORWARD_TEXT_CHANNEL", "").strip()
+    or os.getenv("FORWARD_TEXT_CHANNEL", "").strip()
+)
+DISKLY_START_POST_ID = int(os.getenv("DISKLY_START_POST_MESSAGE_ID", "0") or 0)
+DISKLY_LIBRARY_MAX_ID = int(os.getenv("DISKLY_LIBRARY_MAX_MESSAGE_ID", "0") or 0)
+DISKLY_LINK_PREVIEW = os.getenv("DISKLY_LINK_PREVIEW", os.getenv("LINK_PREVIEW", "true")).strip().lower() in ("true", "1", "yes")
+DISKLY_SEND_SOURCE_MEDIA = os.getenv("DISKLY_SEND_SOURCE_MEDIA", os.getenv("SEND_SOURCE_MEDIA", "false")).strip().lower() in ("true", "1", "yes")
+DISKLY_USE_SOURCE_CAPTION = os.getenv("DISKLY_USE_SOURCE_CAPTION", os.getenv("USE_SOURCE_CAPTION", "false")).strip().lower() in ("true", "1", "yes")
+
 # Database & shared settings
 MONGO_URI = os.getenv("MONGO_URI", "").strip()
 MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "viralbots").strip()
@@ -332,6 +347,7 @@ RUNTIME_SETTINGS: dict[str, Any] = {
     "footer_text": FOOTER_TEXT,
     "terabox_footer_text": "",
     "diskwala_footer_text": "",
+    "diskly_footer_text": "",
     "header_text": HEADER_TEXT,
     "tutorial_url": TUTORIAL_URL,
     "trending_url": TRENDING_URL,
@@ -415,6 +431,8 @@ def get_runtime_footer(provider: str = "") -> str:
         return RUNTIME_SETTINGS.get("terabox_footer_text") or RUNTIME_SETTINGS.get("footer_text") or ""
     elif p == "diskwala":
         return RUNTIME_SETTINGS.get("diskwala_footer_text") or RUNTIME_SETTINGS.get("footer_text") or ""
+    elif p == "diskly":
+        return RUNTIME_SETTINGS.get("diskly_footer_text") or RUNTIME_SETTINGS.get("footer_text") or ""
     return RUNTIME_SETTINGS.get("footer_text") or ""
 
 
@@ -613,9 +631,34 @@ def extract_diskwala_link(text: str, message: Any = None) -> str:
     return link
 
 
+def extract_diskly_link(text: str, message: Any = None) -> str:
+    pattern = r"(?:https?://)?(?:www\.)?diskly\.[a-z]{2,}/[^\s<>)\]]+"
+    match = re.search(pattern, text or "", flags=re.IGNORECASE)
+    if not match and message:
+        entities = getattr(message, "entities", None) or []
+        for ent in entities:
+            url = getattr(ent, "url", None)
+            if url:
+                match = re.search(pattern, url, flags=re.IGNORECASE)
+                if match:
+                    break
+    if not match:
+        return ""
+    link = match.group(0).rstrip(".,;:!?)\"']")
+    if not link.lower().startswith(("http://", "https://")):
+        link = f"https://{link}"
+    return link
+
+
 def extract_target_link(text: str, message: Any = None, provider: str = "") -> str:
     active_provider = provider or PROVIDER
     raw = text or ""
+    # 0. Diskly link if in diskly mode
+    if active_provider == "diskly":
+        dl = extract_diskly_link(raw, message)
+        if dl:
+            return dl
+
     # 1. Terabox link directly in text
     tb = extract_terabox_link(raw)
     if tb:
@@ -633,18 +676,24 @@ def extract_target_link(text: str, message: Any = None, provider: str = "") -> s
 
     # 3. Diskwala check if in diskwala mode
     if active_provider == "diskwala":
-        dw = extract_diskwala_link(raw)
+        dw = extract_diskwala_link(raw, message)
         if dw:
             return dw
 
-    # 4. In Terabox mode, fallback to any valid URL in message if domain wasn't in regex
-    if active_provider == "terabox":
+    # 4. In Terabox or Diskly mode, fallback to any valid URL in message if domain wasn't in regex
+    if active_provider in ("terabox", "diskly"):
         match = GENERIC_URL_RE.search(raw)
         if match:
             url = match.group(0).rstrip(".,;:!?)\"']")
             if not url.lower().startswith(("http://", "https://")):
                 url = f"https://{url}"
             return url
+        if message:
+            entities = getattr(message, "entities", None) or []
+            for ent in entities:
+                url = getattr(ent, "url", None)
+                if url and GENERIC_URL_RE.match(url):
+                    return url.rstrip(".,;:!?)\"']")
 
     return ""
 
@@ -716,7 +765,7 @@ def parse_bot_configs() -> list[dict[str, Any]]:
                 break
             raw_disk.append(t)
             idx += 1
-    if not raw_disk and not os.getenv("TERABOX_BOT_TOKENS", "").strip():
+    if not raw_disk and not os.getenv("TERABOX_BOT_TOKENS", "").strip() and not os.getenv("DISKLY_BOT_TOKENS", "").strip():
         single = os.getenv("BOT_TOKEN", "").strip()
         if single:
             raw_disk.append(single)
@@ -775,6 +824,41 @@ def parse_bot_configs() -> list[dict[str, Any]]:
             "trending_url": TRENDING_URL,
             "send_source_media": SEND_SOURCE_MEDIA,
             "use_source_caption": USE_SOURCE_CAPTION,
+        })
+
+    # 3. Diskly Bots
+    raw_diskly = [
+        t.strip()
+        for t in re.split(r"[,;\r\n]+", os.getenv("DISKLY_BOT_TOKENS", "").strip())
+        if t.strip()
+    ]
+    if not raw_diskly:
+        idx = 1
+        while True:
+            t = os.getenv(f"DISKLY_BOT_TOKEN_{idx}", "").strip()
+            if not t:
+                break
+            raw_diskly.append(t)
+            idx += 1
+
+    for idx, token in enumerate(raw_diskly, start=1):
+        configs.append({
+            "index": idx,
+            "provider": "diskly",
+            "token": token,
+            "session": os.getenv(f"DISKLY_BOT_SESSION_{idx}", f"diskly_bot_{idx}").strip(),
+            "bot_key": os.getenv(f"DISKLY_BOT_KEY_{idx}", "").strip().lstrip("@"),
+            "library_channel": DISKLY_LIBRARY_CHANNEL,
+            "forward_channel": DISKLY_FORWARD_TEXT_CHANNEL,
+            "start_post_id": DISKLY_START_POST_ID,
+            "library_max_id": DISKLY_LIBRARY_MAX_ID,
+            "link_preview": DISKLY_LINK_PREVIEW,
+            "footer_text": FOOTER_TEXT,
+            "header_text": HEADER_TEXT,
+            "tutorial_url": TUTORIAL_URL,
+            "trending_url": TRENDING_URL,
+            "send_source_media": DISKLY_SEND_SOURCE_MEDIA,
+            "use_source_caption": DISKLY_USE_SOURCE_CAPTION,
         })
 
     return configs
@@ -1208,7 +1292,7 @@ class BotRuntime:
                 return f"{base}\n\n{footer}"
             return base
 
-        # Terabox caption
+        # Terabox / Diskly caption
         parts: list[str] = []
         if self.use_source_caption and source_text:
             parts.append(source_text.strip())
@@ -1221,7 +1305,7 @@ class BotRuntime:
             elif source_text:
                 parts.append(source_text.strip())
 
-        footer = get_runtime_footer("terabox") or self.footer_text
+        footer = get_runtime_footer(self.provider) or self.footer_text
         if footer:
             parts.append(footer)
 
@@ -1591,7 +1675,9 @@ class BotRuntime:
             except Exception as exc:
                 logger.warning("[%s] Could not copy /start post: %s", self.bot_key, exc)
 
-        service_label = "Terabox" if self.provider == "terabox" else "Diskwala"
+        service_label = {"terabox": "Terabox", "diskly": "Diskly", "diskwala": "Diskwala"}.get(
+            self.provider, self.provider.capitalize()
+        )
         welcome_text = (
             f"👋 Welcome!\n\nChoose a category below to get a random {service_label} video:"
             if self.has_categories()
@@ -1730,7 +1816,7 @@ class BotRuntime:
                     await asyncio.sleep(exc.seconds)
                     continue
                 except Exception as exc:
-                    logger.warning("[%s] Terabox post send failed: %s", self.bot_key, exc)
+                    logger.warning("[%s] %s post send failed: %s", self.bot_key, self.provider.capitalize(), exc)
                     break
 
         if self.has_categories() and active_cat:
@@ -1741,7 +1827,7 @@ class BotRuntime:
             fail_msg = (
                 "😕 Could not find a random media post with a Diskwala link right now. Please try again."
                 if self.provider == "diskwala"
-                else "😕 Could not find a random Terabox post right now. Please try again."
+                else f"😕 Could not find a random {self.provider.capitalize()} post right now. Please try again."
             )
             await self.client.send_message(chat_id, fail_msg)
 
@@ -2141,16 +2227,40 @@ class BotRuntime:
                 RUNTIME_SETTINGS["terabox_footer_text"] = ""
             elif target == "diskwala":
                 RUNTIME_SETTINGS["diskwala_footer_text"] = ""
+            elif target == "diskly":
+                RUNTIME_SETTINGS["diskly_footer_text"] = ""
             elif target == "all":
                 RUNTIME_SETTINGS["footer_text"] = ""
                 RUNTIME_SETTINGS["terabox_footer_text"] = ""
                 RUNTIME_SETTINGS["diskwala_footer_text"] = ""
+                RUNTIME_SETTINGS["diskly_footer_text"] = ""
             await save_runtime_settings()
             try:
                 await event.answer(f"✅ Cleared footer ({target})!", alert=False)
             except Exception:
                 pass
             text_out, buttons = build_admin_footer_message_and_keyboard()
+            await event.edit(text_out, buttons=buttons)
+            return
+
+        if data == "admin:maxids":
+            text_out, buttons = await build_admin_maxids_message_and_keyboard()
+            await event.edit(text_out, buttons=buttons)
+            return
+
+        if data == "admin:refreshmax_all":
+            try:
+                await event.answer("🔄 Refreshing all channel max IDs...", alert=False)
+            except Exception:
+                pass
+            seen_ch: set[str] = set()
+            for r in ALL_RUNTIMES:
+                for t in r.get_all_library_targets():
+                    ch = str(t.get("channel") or "").strip()
+                    if ch and ch not in seen_ch:
+                        seen_ch.add(ch)
+                        await detect_channel_max_message_id(r.client, ch, force_refresh=True)
+            text_out, buttons = await build_admin_maxids_message_and_keyboard()
             await event.edit(text_out, buttons=buttons)
             return
 
@@ -2385,6 +2495,14 @@ class BotRuntime:
             await save_runtime_settings()
             await self.client.send_message(chat_id, f"✅ Diskwala footer text updated:\n\n{sub_payload}")
 
+        elif sub_cmd == "setdisklyfooter":
+            if not sub_payload:
+                await self.client.send_message(chat_id, "Usage: `/admin setdisklyfooter <text>`")
+                return
+            RUNTIME_SETTINGS["diskly_footer_text"] = sub_payload
+            await save_runtime_settings()
+            await self.client.send_message(chat_id, f"✅ Diskly footer text updated:\n\n{sub_payload}")
+
         elif sub_cmd == "clearfooter":
             target = sub_payload.lower().strip() or "all"
             if target == "global":
@@ -2393,10 +2511,13 @@ class BotRuntime:
                 RUNTIME_SETTINGS["terabox_footer_text"] = ""
             elif target == "diskwala":
                 RUNTIME_SETTINGS["diskwala_footer_text"] = ""
+            elif target == "diskly":
+                RUNTIME_SETTINGS["diskly_footer_text"] = ""
             else:
                 RUNTIME_SETTINGS["footer_text"] = ""
                 RUNTIME_SETTINGS["terabox_footer_text"] = ""
                 RUNTIME_SETTINGS["diskwala_footer_text"] = ""
+                RUNTIME_SETTINGS["diskly_footer_text"] = ""
             await save_runtime_settings()
             await self.client.send_message(chat_id, f"✅ Cleared footer ({target}).")
 
@@ -2424,18 +2545,8 @@ class BotRuntime:
             await save_runtime_settings()
             await self.client.send_message(chat_id, f"✅ Trending URL updated to: `{sub_payload}`")
 
-        elif sub_cmd == "setmax":
-            if not sub_payload.isdigit() or int(sub_payload) <= 0:
-                await self.client.send_message(chat_id, "Usage: `/admin setmax 20000`")
-                return
-            if not self.library_channel:
-                await self.client.send_message(chat_id, f"⚠️ No library channel configured for this {self.provider} bot.")
-                return
-            await set_library_max_message_id(self.library_channel, int(sub_payload))
-            await self.client.send_message(
-                chat_id,
-                f"✅ Library max message id saved for {self.provider} ({self.library_channel}): {int(sub_payload)}",
-            )
+        elif sub_cmd in ("setmax", "maxids"):
+            await self.handle_setmax_command(chat_id, sub_payload)
 
         elif sub_cmd == "refreshmax":
             lines = ["🔄 **Refreshed Channel Ranges:**\n"]
@@ -2469,6 +2580,64 @@ class BotRuntime:
                 chat_id,
                 f"❓ Unknown admin command `{sub_cmd}`. Send `/admin` or `/admin help` for the list of available commands."
             )
+
+    async def handle_setmax_command(self, chat_id: int, payload: str) -> None:
+        raw = (payload or "").strip()
+        if not raw:
+            text_out, buttons = await build_admin_maxids_message_and_keyboard()
+            await self.client.send_message(chat_id, text_out, buttons=buttons)
+            return
+
+        parts = raw.split()
+        # Case 1: `/setmax 20000` -> set for current bot's library_channel (or its targets)
+        if len(parts) == 1 and parts[0].isdigit() and int(parts[0]) > 0:
+            max_id = int(parts[0])
+            if self.library_channel:
+                await set_library_max_message_id(self.library_channel, max_id)
+                await self.client.send_message(
+                    chat_id,
+                    f"✅ Library max message id saved for **{self.provider}** (`{self.library_channel}`): `{max_id}`",
+                )
+                return
+            targets = self.get_all_library_targets()
+            if targets:
+                for t in targets:
+                    await set_library_max_message_id(t["channel"], max_id)
+                await self.client.send_message(
+                    chat_id,
+                    f"✅ Max message id `{max_id}` saved for {len(targets)} channel(s) in **{self.provider}**.",
+                )
+                return
+            await self.client.send_message(chat_id, f"⚠️ No library channel configured for this {self.provider} bot.")
+            return
+
+        # Case 2: `/setmax <target> <number>`
+        if len(parts) >= 2 and parts[-1].isdigit() and int(parts[-1]) > 0:
+            target_spec = " ".join(parts[:-1]).strip()
+            max_id = int(parts[-1])
+            matched_targets = resolve_library_targets_by_spec(target_spec, current_runtime=self)
+            if not matched_targets:
+                await self.client.send_message(
+                    chat_id,
+                    f"❌ No library channel found matching `{target_spec}`.\n\nSend `/admin maxids` to see all channel IDs and providers.",
+                )
+                return
+            lines = [f"✅ **Updated Max Message ID to `{max_id}`:**\n"]
+            for t in matched_targets:
+                await set_library_max_message_id(t["channel"], max_id)
+                lines.append(f"• **{t['label']}** (`{t['channel']}`)")
+            await self.client.send_message(chat_id, "\n".join(lines))
+            return
+
+        await self.client.send_message(
+            chat_id,
+            "⚠️ **Usage:**\n"
+            "• `/setmax 20000` (current bot's library)\n"
+            "• `/setmax diskly 5000` (by provider: `diskwala`, `terabox`, `diskly`)\n"
+            "• `/setmax -1005776427460 5000` (by channel ID)\n"
+            "• `/setmax all 20000` (all channels)\n"
+            "• `/admin maxids` (view all channels & max IDs)",
+        )
 
     async def handle_message(self, event) -> None:
         text = event.raw_text or ""
@@ -2527,18 +2696,7 @@ class BotRuntime:
                 lines.append(f"• **{t['label']}** (`{t['channel']}`): `{detected}`")
             await self.client.send_message(chat_id, "\n".join(lines))
         elif cmd == "setmax" and from_user_id in OWNER_CHAT_IDS:
-            payload = command_payload(text)
-            if not payload.isdigit() or int(payload) <= 0:
-                await self.client.send_message(chat_id, "Use: /setmax 20000")
-                return
-            if not self.library_channel:
-                await self.client.send_message(chat_id, f"⚠️ No library channel configured for this {self.provider} bot.")
-                return
-            await set_library_max_message_id(self.library_channel, int(payload))
-            await self.client.send_message(
-                chat_id,
-                f"✅ Library max message id saved for {self.provider} ({self.library_channel}): {int(payload)}",
-            )
+            await self.handle_setmax_command(chat_id, command_payload(text))
         elif cmd == "status" and from_user_id in OWNER_CHAT_IDS:
             await self.client.send_message(
                 chat_id,
@@ -2684,14 +2842,15 @@ async def build_admin_main_message_and_keyboard() -> tuple[str, list]:
         f"👥 **Total Unique Users:** {total_users}",
         f"📢 **Force Sub:** {fsub_status} ({len(fsub_channels)} channels)",
         f"💰 **Offer Channels:** {len(offers)} active",
-        f"📝 **Footer:** {'Configured' if RUNTIME_SETTINGS.get('footer_text') or RUNTIME_SETTINGS.get('terabox_footer_text') or RUNTIME_SETTINGS.get('diskwala_footer_text') else 'Default'}\n",
+        f"📝 **Footer:** {'Configured' if RUNTIME_SETTINGS.get('footer_text') or RUNTIME_SETTINGS.get('terabox_footer_text') or RUNTIME_SETTINGS.get('diskwala_footer_text') or RUNTIME_SETTINGS.get('diskly_footer_text') else 'Default'}\n",
         "Select a section below to configure:",
     ]
     buttons = [
         [Button.inline("📢 Force Sub Channels", b"admin:fsub"), Button.inline("💰 Offer Channels", b"admin:offer")],
-        [Button.inline("📝 Footer & Captions", b"admin:footer"), Button.inline("🔗 Tutorial & Links", b"admin:links")],
-        [Button.inline("📊 Network Stats", b"admin:stats"), Button.inline("❓ Help Guide", b"admin:help")],
-        [Button.inline("🔄 Refresh", b"admin:main"), Button.inline("❌ Close", b"admin:close")],
+        [Button.inline("📝 Footer & Captions", b"admin:footer"), Button.inline("🔢 Library Max IDs", b"admin:maxids")],
+        [Button.inline("🔗 Tutorial & Links", b"admin:links"), Button.inline("📊 Network Stats", b"admin:stats")],
+        [Button.inline("❓ Help Guide", b"admin:help"), Button.inline("🔄 Refresh", b"admin:main")],
+        [Button.inline("❌ Close", b"admin:close")],
     ]
     return "\n".join(lines), buttons
 
@@ -2780,6 +2939,7 @@ def build_admin_footer_message_and_keyboard() -> tuple[str, list]:
     g_foot = RUNTIME_SETTINGS.get("footer_text") or "(None)"
     t_foot = RUNTIME_SETTINGS.get("terabox_footer_text") or "(Using Global)"
     d_foot = RUNTIME_SETTINGS.get("diskwala_footer_text") or "(Using Global)"
+    dl_foot = RUNTIME_SETTINGS.get("diskly_footer_text") or "(Using Global)"
     header = RUNTIME_SETTINGS.get("header_text") or HEADER_TEXT
 
     lines = [
@@ -2787,18 +2947,100 @@ def build_admin_footer_message_and_keyboard() -> tuple[str, list]:
         f"• **Global Footer:**\n`{g_foot}`\n",
         f"• **Terabox Footer:**\n`{t_foot}`\n",
         f"• **Diskwala Footer:**\n`{d_foot}`\n",
+        f"• **Diskly Footer:**\n`{dl_foot}`\n",
         f"• **Header Text:**\n`{header}`\n",
         "**Quick Commands:**",
         "• `/admin setfooter <text>` (Global)",
         "• `/admin setteraboxfooter <text>` (Terabox)",
         "• `/admin setdiskfooter <text>` (Diskwala)",
+        "• `/admin setdisklyfooter <text>` (Diskly)",
         "• `/admin setheader <text>`",
-        "• `/admin clearfooter [global|terabox|diskwala|all]`",
+        "• `/admin clearfooter [global|terabox|diskwala|diskly|all]`",
     ]
 
     buttons = [
         [Button.inline("🗑 Clear Global", b"admin:clear_footer:global"), Button.inline("🗑 Clear Terabox", b"admin:clear_footer:terabox")],
-        [Button.inline("🗑 Clear Diskwala", b"admin:clear_footer:diskwala"), Button.inline("🗑 Clear All", b"admin:clear_footer:all")],
+        [Button.inline("🗑 Clear Diskwala", b"admin:clear_footer:diskwala"), Button.inline("🗑 Clear Diskly", b"admin:clear_footer:diskly")],
+        [Button.inline("🗑 Clear All", b"admin:clear_footer:all")],
+        [Button.inline("🔙 Back to Admin", b"admin:main")],
+    ]
+    return "\n".join(lines), buttons
+
+
+def collect_all_library_targets() -> list[dict[str, Any]]:
+    targets: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for r in ALL_RUNTIMES:
+        for t in r.get_all_library_targets():
+            ch = str(t.get("channel") or "").strip()
+            if not ch or ch in seen:
+                continue
+            seen.add(ch)
+            targets.append({
+                "provider": r.provider,
+                "label": f"[{r.provider.upper()}] {t['label']}",
+                "channel": ch,
+                "fallback_max": int(t.get("fallback_max") or 0),
+                "client": r.client,
+            })
+    return targets
+
+
+def resolve_library_targets_by_spec(spec: str, current_runtime: "BotRuntime | None" = None) -> list[dict[str, Any]]:
+    s = (spec or "").strip().lower()
+    if not s:
+        return []
+    all_targets = collect_all_library_targets()
+    if s == "all":
+        return all_targets
+
+    # Match by 1-based index in the global list
+    if s.isdigit():
+        idx = int(s) - 1
+        if 0 <= idx < len(all_targets):
+            return [all_targets[idx]]
+
+    # Match by provider name (e.g. "diskly", "terabox", "diskwala")
+    by_provider = [t for t in all_targets if t["provider"].lower() == s]
+    if by_provider:
+        return by_provider
+
+    # Match by exact channel ID or substring of label/channel
+    by_channel = [t for t in all_targets if str(t["channel"]).strip().lower() == s]
+    if by_channel:
+        return by_channel
+
+    if current_runtime is not None:
+        cat = current_runtime.get_category(s)
+        if cat:
+            return [{
+                "provider": current_runtime.provider,
+                "label": cat["name"],
+                "channel": cat["channel"],
+                "fallback_max": int(cat.get("fallback_max") or 0),
+                "client": current_runtime.client,
+            }]
+
+    return [t for t in all_targets if s in t["label"].lower()]
+
+
+async def build_admin_maxids_message_and_keyboard() -> tuple[str, list]:
+    targets = collect_all_library_targets()
+    lines = ["🔢 **Library Channels & Max Message IDs**\n"]
+    if not targets:
+        lines.append("⚠️ *No library channels configured.*")
+    else:
+        for idx, t in enumerate(targets, start=1):
+            max_id = await get_max_library_message_id(t["channel"], t["fallback_max"], client=t["client"])
+            lines.append(f"**{idx}. {t['label']}**\n   • Channel: `{t['channel']}`\n   • Max ID: `{max_id}`")
+
+    lines.append("\n**Set Max ID Commands:**")
+    lines.append("• `/setmax <number>` (current bot)")
+    lines.append("• `/setmax <index|provider|channel_id|all> <number>`")
+    lines.append("  e.g. `/setmax diskly 5000` or `/setmax 1 25000` or `/setmax all 20000`")
+
+    buttons = [
+        [Button.inline("🔄 Auto-Refresh All Max IDs", b"admin:refreshmax_all")],
         [Button.inline("🔙 Back to Admin", b"admin:main")],
     ]
     return "\n".join(lines), buttons
@@ -2824,6 +3066,7 @@ async def build_admin_stats_message_and_keyboard() -> tuple[str, list]:
     total_users = await count_total_unique_users()
     diskwala_bots = sum(1 for r in ALL_RUNTIMES if r.provider == "diskwala")
     terabox_bots = sum(1 for r in ALL_RUNTIMES if r.provider == "terabox")
+    diskly_bots = sum(1 for r in ALL_RUNTIMES if r.provider == "diskly")
     fsub_channels = get_runtime_fsub_channels()
     fsub_status = "🟢 Enabled" if RUNTIME_SETTINGS.get("fsub_enabled", True) else "🔴 Disabled"
     offers_count = len(get_runtime_offer_channels())
@@ -2834,6 +3077,7 @@ async def build_admin_stats_message_and_keyboard() -> tuple[str, list]:
         f"🤖 **Active Bots:** {len(ALL_RUNTIMES)} total",
         f"   • Diskwala Bots: {diskwala_bots}",
         f"   • Terabox Bots: {terabox_bots}",
+        f"   • Diskly Bots: {diskly_bots}",
         f"👥 **Total Registered Users:** {total_users}",
         f"📢 **Force Subscribe:** {fsub_status} ({len(fsub_channels)} channels)",
         f"💰 **Offer Channels:** {offers_count} active",
@@ -2869,13 +3113,15 @@ def build_admin_help_message_and_keyboard() -> tuple[str, list]:
         "• `/admin setfooter <text>` - Set global footer",
         "• `/admin setteraboxfooter <text>` - Set Terabox footer",
         "• `/admin setdiskfooter <text>` - Set Diskwala footer",
-        "• `/admin clearfooter [global|terabox|diskwala|all]` - Clear footer",
+        "• `/admin setdisklyfooter <text>` - Set Diskly footer",
+        "• `/admin clearfooter [global|terabox|diskwala|diskly|all]` - Clear footer",
         "• `/admin setheader <text>` - Set header text\n",
         "**🔗 Links & Misc:**",
         "• `/admin settutorial <url>` - Set tutorial URL",
         "• `/admin settrending <url>` - Set trending URL",
         "• `/admin refreshmax` - Auto-detect latest message IDs for all channels",
-        "• `/admin setmax <number>` - Set library max message ID",
+        "• `/admin maxids` - View all library channels & max IDs",
+        "• `/admin setmax [target|all] <number>` - Set library max message ID",
         "• `/admin stats` - View network stats",
         "• `/admin clearjoinrequests` - Clear cached join requests",
         "• `/broadcast` - Broadcast message to all users",
@@ -2905,11 +3151,12 @@ async def main() -> None:
     bot_configs = parse_bot_configs()
     if not bot_configs:
         raise RuntimeError(
-            "No bots configured! Set BOT_TOKENS (for Diskwala) and/or TERABOX_BOT_TOKENS (for Terabox) in .env"
+            "No bots configured! Set BOT_TOKENS (Diskwala), TERABOX_BOT_TOKENS (Terabox), and/or DISKLY_BOT_TOKENS (Diskly) in .env"
         )
 
     diskwala_count = sum(1 for c in bot_configs if c["provider"] == "diskwala")
     terabox_count = sum(1 for c in bot_configs if c["provider"] == "terabox")
+    diskly_count = sum(1 for c in bot_configs if c["provider"] == "diskly")
 
     if diskwala_count > 0 and not any(
         c.get("library_channel") or c.get("categories")
@@ -2921,8 +3168,13 @@ async def main() -> None:
     if terabox_count > 0 and not any(c["library_channel"] for c in bot_configs if c["provider"] == "terabox"):
         raise RuntimeError("TERABOX_LIBRARY_CHANNEL is required in .env for Terabox bots")
 
-    logger.info("Initializing multi-bot runner with %d bots (%d Diskwala, %d Terabox)...",
-                len(bot_configs), diskwala_count, terabox_count)
+    if diskly_count > 0 and not any(c["library_channel"] for c in bot_configs if c["provider"] == "diskly"):
+        raise RuntimeError("DISKLY_LIBRARY_CHANNEL is required in .env for Diskly bots")
+
+    logger.info(
+        "Initializing multi-bot runner with %d bots (%d Diskwala, %d Terabox, %d Diskly)...",
+        len(bot_configs), diskwala_count, terabox_count, diskly_count,
+    )
 
     await init_mongo()
     health_runner = await start_health_server()
