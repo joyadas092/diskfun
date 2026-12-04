@@ -24,13 +24,25 @@ from telethon.tl.types import (
     MessageMediaWebPage,
     InputMediaWebPage,
     UpdateBotChatInviteRequester,
+    UpdateShortSentMessage,
+    UpdateMessageID,
+    UpdateNewMessage,
+    UpdateNewChannelMessage,
     PeerChannel,
     PeerChat,
     PeerUser,
     ChatInvite,
     ChatInviteAlready,
+    BotCommand,
+    BotCommandScopeDefault,
 )
-from telethon.tl.functions.messages import CheckChatInviteRequest, ExportChatInviteRequest
+from telethon.tl.functions.bots import SetBotCommandsRequest
+from telethon.tl.functions.messages import (
+    CheckChatInviteRequest,
+    ExportChatInviteRequest,
+    SendMessageRequest,
+    SendMediaRequest,
+)
 from telethon.errors import (
     ChatAdminRequiredError,
     ChatWriteForbiddenError,
@@ -197,6 +209,49 @@ DISKLY_LINK_PREVIEW = os.getenv("DISKLY_LINK_PREVIEW", os.getenv("LINK_PREVIEW",
 DISKLY_SEND_SOURCE_MEDIA = os.getenv("DISKLY_SEND_SOURCE_MEDIA", "true").strip().lower() in ("true", "1", "yes")
 DISKLY_USE_SOURCE_CAPTION = os.getenv("DISKLY_USE_SOURCE_CAPTION", os.getenv("USE_SOURCE_CAPTION", "false")).strip().lower() in ("true", "1", "yes")
 
+# Flezen shared channel configs
+DEFAULT_FLEZEN_BOT_TOKEN = "8722845222:AAFYx3V2RJbNIEnU9hD21XCE5u0H9-gJ1Sc"
+FLEZEN_ENABLED = os.getenv("FLEZEN_ENABLED", "true").strip().lower() in ("true", "1", "yes")
+FLEZEN_LIBRARY_CHANNEL = (
+    os.getenv("FLEZEN_LIBRARY_CHANNEL", "").strip()
+    or os.getenv("FLEZEN_LIBRARY_TELEGRAM_CHANNEL", "").strip()
+    or "-1005978802235"
+)
+FLEZEN_FORWARD_TEXT_CHANNEL = (
+    os.getenv("FLEZEN_FORWARD_TEXT_CHANNEL", "").strip()
+    or os.getenv("FORWARD_TEXT_CHANNEL", "").strip()
+)
+FLEZEN_START_POST_ID = int(os.getenv("FLEZEN_START_POST_MESSAGE_ID", "0") or 0)
+FLEZEN_LIBRARY_MAX_ID = int(os.getenv("FLEZEN_LIBRARY_MAX_MESSAGE_ID", "0") or 0)
+FLEZEN_LINK_PREVIEW = os.getenv("FLEZEN_LINK_PREVIEW", os.getenv("LINK_PREVIEW", "true")).strip().lower() in ("true", "1", "yes")
+FLEZEN_SEND_SOURCE_MEDIA = os.getenv("FLEZEN_SEND_SOURCE_MEDIA", "true").strip().lower() in ("true", "1", "yes")
+FLEZEN_USE_SOURCE_CAPTION = os.getenv("FLEZEN_USE_SOURCE_CAPTION", os.getenv("USE_SOURCE_CAPTION", "false")).strip().lower() in ("true", "1", "yes")
+
+# Filenext shared channel configs
+DEFAULT_FILENEXT_BOT_TOKEN = "9045581109:AAGFAuawe_QY7JX1ayGrlARGzOky4wsIy5k"
+FILENEXT_ENABLED = os.getenv("FILENEXT_ENABLED", "true").strip().lower() in ("true", "1", "yes")
+FILENEXT_LIBRARY_CHANNEL = (
+    os.getenv("FILENEXT_LIBRARY_CHANNEL", "").strip()
+    or os.getenv("FILENEXT_LIBRARY_TELEGRAM_CHANNEL", "").strip()
+    or "-1005702231569"
+)
+FILENEXT_FORWARD_TEXT_CHANNEL = (
+    os.getenv("FILENEXT_FORWARD_TEXT_CHANNEL", "").strip()
+    or os.getenv("FORWARD_TEXT_CHANNEL", "").strip()
+)
+FILENEXT_START_POST_ID = int(os.getenv("FILENEXT_START_POST_MESSAGE_ID", "0") or 0)
+FILENEXT_LIBRARY_MAX_ID = int(os.getenv("FILENEXT_LIBRARY_MAX_MESSAGE_ID", "0") or 0)
+FILENEXT_LINK_PREVIEW = os.getenv("FILENEXT_LINK_PREVIEW", os.getenv("LINK_PREVIEW", "true")).strip().lower() in ("true", "1", "yes")
+FILENEXT_SEND_SOURCE_MEDIA = os.getenv("FILENEXT_SEND_SOURCE_MEDIA", "true").strip().lower() in ("true", "1", "yes")
+FILENEXT_USE_SOURCE_CAPTION = os.getenv("FILENEXT_USE_SOURCE_CAPTION", os.getenv("USE_SOURCE_CAPTION", "false")).strip().lower() in ("true", "1", "yes")
+
+# Staging channel (monitored for automatic max ID & staging updates)
+STAGING_CHANNEL = os.getenv("STAGING_CHANNEL", "-1004457875009").strip()
+
+# Auto-delete & content protection
+AUTO_DELETE_SECONDS = int(os.getenv("AUTO_DELETE_SECONDS", str(30 * 60)) or 30 * 60)
+PROTECT_CONTENT = os.getenv("PROTECT_CONTENT", "true").strip().lower() in ("true", "1", "yes")
+
 # Database & shared settings
 MONGO_URI = os.getenv("MONGO_URI", "").strip()
 MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "viralbots").strip()
@@ -206,10 +261,17 @@ MONGO_SETTINGS_COLLECTION = os.getenv("MONGO_SETTINGS_COLLECTION", "runtime_sett
 MONGO_JOIN_REQUESTS_COLLECTION = os.getenv("MONGO_JOIN_REQUESTS_COLLECTION", "join_requests").strip()
 RANDOM_VIDEO_RETRIES = int(os.getenv("RANDOM_VIDEO_RETRIES", "35") or 35)
 
-WATCH_VIDEO_TEXT = os.getenv("WATCH_VIDEO_TEXT", "🔞 Watch Now").strip() or "🎬 Watch Now"
-WATCH_NEXT_TEXT = os.getenv("WATCH_NEXT_TEXT", "👙 Watch Next").strip() or "⏭ Watch Next"
-VIEW_OTHER_TEXT = os.getenv("VIEW_OTHER_TEXT", "📂 View Other").strip() or "📂 View Other"
-JOIN_CHANNELS_TEXT = os.getenv("JOIN_CHANNELS_TEXT", "Join VIRALS").strip() or "📢 Join Viral Channel"
+WATCH_VIDEO_TEXT = os.getenv("WATCH_VIDEO_TEXT", "🔞 𝗪𝗮𝘁𝗰𝗵 𝗡𝗼𝘄").strip() or "🔞 𝗪𝗮𝘁𝗰𝗵 𝗡𝗼𝘄"
+WATCH_NEXT_TEXT = os.getenv("WATCH_NEXT_TEXT", "👙 𝗪𝗮𝘁𝗰𝗵 𝗡𝗲𝘅𝘁").strip() or "👙 𝗪𝗮𝘁𝗰𝗵 𝗡𝗲𝘅𝘁"
+VIEW_OTHER_TEXT = os.getenv("VIEW_OTHER_TEXT", "📂 𝗩𝗶𝗲𝘄 𝗢𝘁𝗵𝗲𝗿").strip() or "📂 𝗩𝗶𝗲𝘄 𝗢𝘁𝗵𝗲𝗿"
+JOIN_CHANNELS_TEXT = os.getenv("JOIN_CHANNELS_TEXT", "📢 𝗝𝗼𝗶𝗻 𝗩𝗜𝗥𝗔𝗟𝗦").strip() or "📢 𝗝𝗼𝗶𝗻 𝗩𝗜𝗥𝗔𝗟𝗦"
+
+DISKLY_VIRALS_TEXT = os.getenv("DISKLY_VIRALS_TEXT", "🎬 𝗗𝗶𝘀𝗸𝗹𝘆 𝗩𝗶𝗿𝗮𝗹𝘀").strip() or "🎬 𝗗𝗶𝘀𝗸𝗹𝘆 𝗩𝗶𝗿𝗮𝗹𝘀"
+FLEZEN_VIRALS_TEXT = os.getenv("FLEZEN_VIRALS_TEXT", "⚡ 𝗙𝗹𝗲𝘇𝗲𝗻 𝗩𝗶𝗿𝗮𝗹𝘀").strip() or "⚡ 𝗙𝗹𝗲𝘇𝗲𝗻 𝗩𝗶𝗿𝗮𝗹𝘀"
+FILENEXT_VIRALS_TEXT = os.getenv("FILENEXT_VIRALS_TEXT", "📁 𝗙𝗶𝗹𝗲𝗻𝗲𝘅𝘁 𝗩𝗶𝗿𝗮𝗹𝘀").strip() or "📁 𝗙𝗶𝗹𝗲𝗻𝗲𝘅𝘁 𝗩𝗶𝗿𝗮𝗹𝘀"
+TERABOX_VIRALS_TEXT = os.getenv("TERABOX_VIRALS_TEXT", "📦 𝗧𝗲𝗿𝗮𝗯𝗼𝘅 𝗩𝗶𝗿𝗮𝗹𝘀").strip() or "📦 𝗧𝗲𝗿𝗮𝗯𝗼𝘅 𝗩𝗶𝗿𝗮𝗹𝘀"
+JOIN_NEW_MOVIES_TEXT = os.getenv("JOIN_NEW_MOVIES_TEXT", "🍿 𝗝𝗼𝗶𝗻 𝗡𝗲𝘄 𝗠𝗼𝘃𝗶𝗲𝘀 🎥").strip() or "🍿 𝗝𝗼𝗶𝗻 𝗡𝗲𝘄 𝗠𝗼𝘃𝗶𝗲𝘀 🎥"
+JOIN_NEW_MOVIES_URL = os.getenv("JOIN_NEW_MOVIES_URL", "").strip()
 
 # Join request TTL (hours converted to seconds; 0 = never expire until restart/clear)
 FORCE_SUB_REQUEST_TTL_SECONDS = int(float(os.getenv("FORCE_SUB_REQUEST_TTL_HOURS", "0") or 0) * 3600)
@@ -352,6 +414,8 @@ RUNTIME_SETTINGS: dict[str, Any] = {
     "terabox_footer_text": "",
     "diskwala_footer_text": "",
     "diskly_footer_text": "",
+    "flezen_footer_text": "",
+    "filenext_footer_text": "",
     "header_text": HEADER_TEXT,
     "tutorial_url": TUTORIAL_URL,
     "trending_url": TRENDING_URL,
@@ -438,6 +502,10 @@ def get_runtime_footer(provider: str = "") -> str:
         return RUNTIME_SETTINGS.get("diskwala_footer_text") or RUNTIME_SETTINGS.get("footer_text") or ""
     elif p == "diskly":
         return RUNTIME_SETTINGS.get("diskly_footer_text") or RUNTIME_SETTINGS.get("footer_text") or ""
+    elif p == "flezen":
+        return RUNTIME_SETTINGS.get("flezen_footer_text") or RUNTIME_SETTINGS.get("footer_text") or ""
+    elif p == "filenext":
+        return RUNTIME_SETTINGS.get("filenext_footer_text") or RUNTIME_SETTINGS.get("footer_text") or ""
     return RUNTIME_SETTINGS.get("footer_text") or ""
 
 
@@ -640,8 +708,8 @@ def extract_diskwala_link(text: str, message: Any = None) -> str:
     return link
 
 
-def extract_diskly_link(text: str, message: Any = None) -> str:
-    pattern = r"(?:https?://)?(?:www\.)?diskly\.[a-z]{2,}/[^\s<>)\]]+"
+def _extract_domain_link(text: str, domain_prefix: str, message: Any = None) -> str:
+    pattern = rf"(?:https?://)?(?:www\.)?{domain_prefix}\.[a-z]{{2,}}/[^\s<>)\]]+"
     match = re.search(pattern, text or "", flags=re.IGNORECASE)
     if not match and message:
         entities = getattr(message, "entities", None) or []
@@ -659,14 +727,34 @@ def extract_diskly_link(text: str, message: Any = None) -> str:
     return link
 
 
+def extract_diskly_link(text: str, message: Any = None) -> str:
+    return _extract_domain_link(text, "diskly", message)
+
+
+def extract_flezen_link(text: str, message: Any = None) -> str:
+    return _extract_domain_link(text, "flezen", message)
+
+
+def extract_filenext_link(text: str, message: Any = None) -> str:
+    return _extract_domain_link(text, "filenext", message)
+
+
 def extract_target_link(text: str, message: Any = None, provider: str = "") -> str:
     active_provider = provider or PROVIDER
     raw = text or ""
-    # 0. Diskly link if in diskly mode
+    # 0. Provider-specific links
     if active_provider == "diskly":
         dl = extract_diskly_link(raw, message)
         if dl:
             return dl
+    elif active_provider == "flezen":
+        fl = extract_flezen_link(raw, message)
+        if fl:
+            return fl
+    elif active_provider == "filenext":
+        fn = extract_filenext_link(raw, message)
+        if fn:
+            return fn
 
     # 1. Terabox link directly in text
     tb = extract_terabox_link(raw)
@@ -689,8 +777,8 @@ def extract_target_link(text: str, message: Any = None, provider: str = "") -> s
         if dw:
             return dw
 
-    # 4. In Terabox or Diskly mode, fallback to any valid URL in message if domain wasn't in regex
-    if active_provider in ("terabox", "diskly"):
+    # 4. In Terabox, Diskly, Flezen, or Filenext mode, fallback to any valid URL in message
+    if active_provider in ("terabox", "diskly", "flezen", "filenext"):
         match = GENERIC_URL_RE.search(raw)
         if match:
             url = match.group(0).rstrip(".,;:!?)\"']")
@@ -774,7 +862,7 @@ def parse_bot_configs() -> list[dict[str, Any]]:
                 break
             raw_disk.append(t)
             idx += 1
-    if not raw_disk and not os.getenv("TERABOX_BOT_TOKENS", "").strip() and not os.getenv("DISKLY_BOT_TOKENS", "").strip():
+    if not raw_disk and not os.getenv("TERABOX_BOT_TOKENS", "").strip() and not os.getenv("DISKLY_BOT_TOKENS", "").strip() and not os.getenv("FLEZEN_BOT_TOKENS", "").strip() and not os.getenv("FILENEXT_BOT_TOKENS", "").strip():
         single = os.getenv("BOT_TOKEN", "").strip()
         if single:
             raw_disk.append(single)
@@ -870,6 +958,80 @@ def parse_bot_configs() -> list[dict[str, Any]]:
             "trending_url": TRENDING_URL,
             "send_source_media": DISKLY_SEND_SOURCE_MEDIA,
             "use_source_caption": DISKLY_USE_SOURCE_CAPTION,
+        })
+
+    # 4. Flezen Bots
+    raw_flezen = [
+        t.strip()
+        for t in re.split(r"[,;\r\n]+", os.getenv("FLEZEN_BOT_TOKENS", "").strip())
+        if t.strip()
+    ]
+    if not raw_flezen:
+        idx = 1
+        while True:
+            t = os.getenv(f"FLEZEN_BOT_TOKEN_{idx}", "").strip()
+            if not t:
+                break
+            raw_flezen.append(t)
+            idx += 1
+    if not raw_flezen and FLEZEN_ENABLED and DEFAULT_FLEZEN_BOT_TOKEN:
+        raw_flezen.append(DEFAULT_FLEZEN_BOT_TOKEN)
+
+    for idx, token in enumerate(raw_flezen, start=1):
+        configs.append({
+            "index": idx,
+            "provider": "flezen",
+            "token": token,
+            "session": os.getenv(f"FLEZEN_BOT_SESSION_{idx}", f"flezen_bot_{idx}").strip(),
+            "bot_key": os.getenv(f"FLEZEN_BOT_KEY_{idx}", "").strip().lstrip("@"),
+            "library_channel": FLEZEN_LIBRARY_CHANNEL,
+            "forward_channel": FLEZEN_FORWARD_TEXT_CHANNEL,
+            "start_post_id": FLEZEN_START_POST_ID,
+            "library_max_id": FLEZEN_LIBRARY_MAX_ID,
+            "link_preview": FLEZEN_LINK_PREVIEW,
+            "footer_text": FOOTER_TEXT,
+            "header_text": HEADER_TEXT,
+            "tutorial_url": TUTORIAL_URL,
+            "trending_url": TRENDING_URL,
+            "send_source_media": FLEZEN_SEND_SOURCE_MEDIA,
+            "use_source_caption": FLEZEN_USE_SOURCE_CAPTION,
+        })
+
+    # 5. Filenext Bots
+    raw_filenext = [
+        t.strip()
+        for t in re.split(r"[,;\r\n]+", os.getenv("FILENEXT_BOT_TOKENS", "").strip())
+        if t.strip()
+    ]
+    if not raw_filenext:
+        idx = 1
+        while True:
+            t = os.getenv(f"FILENEXT_BOT_TOKEN_{idx}", "").strip()
+            if not t:
+                break
+            raw_filenext.append(t)
+            idx += 1
+    if not raw_filenext and FILENEXT_ENABLED and DEFAULT_FILENEXT_BOT_TOKEN:
+        raw_filenext.append(DEFAULT_FILENEXT_BOT_TOKEN)
+
+    for idx, token in enumerate(raw_filenext, start=1):
+        configs.append({
+            "index": idx,
+            "provider": "filenext",
+            "token": token,
+            "session": os.getenv(f"FILENEXT_BOT_SESSION_{idx}", f"filenext_bot_{idx}").strip(),
+            "bot_key": os.getenv(f"FILENEXT_BOT_KEY_{idx}", "").strip().lstrip("@"),
+            "library_channel": FILENEXT_LIBRARY_CHANNEL,
+            "forward_channel": FILENEXT_FORWARD_TEXT_CHANNEL,
+            "start_post_id": FILENEXT_START_POST_ID,
+            "library_max_id": FILENEXT_LIBRARY_MAX_ID,
+            "link_preview": FILENEXT_LINK_PREVIEW,
+            "footer_text": FOOTER_TEXT,
+            "header_text": HEADER_TEXT,
+            "tutorial_url": TUTORIAL_URL,
+            "trending_url": TRENDING_URL,
+            "send_source_media": FILENEXT_SEND_SOURCE_MEDIA,
+            "use_source_caption": FILENEXT_USE_SOURCE_CAPTION,
         })
 
     return configs
@@ -1113,6 +1275,11 @@ async def get_max_library_message_id(
         detected = await detect_channel_max_message_id(client, target)
         if detected > 0:
             return detected
+        for r in ALL_RUNTIMES:
+            if r.client is not None and r.client is not client and r.client.is_connected():
+                detected = await detect_channel_max_message_id(r.client, target)
+                if detected > 0:
+                    return detected
 
     if cached > 0:
         return cached
@@ -1196,6 +1363,9 @@ class BotRuntime:
         self.memory_users: set[int] = set()
         self.user_categories: dict[int, str] = {}
         self.broadcast_jobs: dict[str, dict[str, Any]] = {}
+        self.pending_deletes: dict[int, list[dict[str, Any]]] = {}
+        self.delete_tasks: dict[int, asyncio.Task] = {}
+        self.last_delete_notice: dict[int, int] = {}
         ALL_RUNTIMES.append(self)
 
     # ----- category helpers -----
@@ -1324,34 +1494,57 @@ class BotRuntime:
         return "\n\n".join(parts)
 
     # ----- keyboards -----
-    def video_action_keyboard(self, action_text: str, include_view_other: bool = False) -> list:
+    def build_diskwala_extra_rows(self) -> list:
+        """For Diskwala only: show extra category buttons (Nicks Indian, English Content, etc.) below Watch button."""
+        if self.provider != "diskwala" or not self.has_categories():
+            return []
+        default_cat = self.default_category()
+        default_key = default_cat["key"] if default_cat else ""
+        extra_cats = [c for c in self.categories if c["key"] != default_key]
+        if not extra_cats:
+            extra_cats = self.categories
+        rows: list = []
+        row: list = []
+        for cat in extra_cats:
+            row.append(Button.inline(cat["name"], f"cat_switch:{cat['key']}".encode()))
+            if len(row) == 2:
+                rows.append(row)
+                row = []
+        if row:
+            rows.append(row)
+        return rows
+
+    def video_action_keyboard(self, action_text: str, include_extra: bool = False) -> list:
         rows = [[Button.inline(action_text, b"video")]]
-        if include_view_other and self.has_categories():
-            rows.append([Button.inline(VIEW_OTHER_TEXT, b"view_other")])
+        if include_extra:
+            rows.extend(self.build_diskwala_extra_rows())
         offers = get_runtime_offer_channels()
         for channel in offers:
             rows.append([Button.url(channel["text"], channel["url"])])
         return rows
 
     def start_keyboard(self) -> list:
-        if self.has_categories():
-            rows = self.build_category_rows(callback_prefix="cat_start")
-            offers = get_runtime_offer_channels()
-            for channel in offers:
-                rows.append([Button.url(channel["text"], channel["url"])])
-            return rows
-        return self.video_action_keyboard(WATCH_VIDEO_TEXT)
+        return self.video_action_keyboard(WATCH_VIDEO_TEXT, include_extra=(self.provider == "diskwala"))
 
     def video_keyboard(self) -> list:
-        return self.video_action_keyboard(WATCH_NEXT_TEXT, include_view_other=self.has_categories())
+        return self.video_action_keyboard(WATCH_NEXT_TEXT, include_extra=(self.provider == "diskwala"))
 
     def main_reply_keyboard(self) -> list:
         join_btn = get_runtime_join_channels_text()
-        row = [Button.text(join_btn, resize=True), Button.text(WATCH_VIDEO_TEXT, resize=True)]
-        rows = [row, row, row]
+        top_row = [Button.text(join_btn, resize=True), Button.text(WATCH_VIDEO_TEXT, resize=True)]
+        rows = [
+            top_row,
+            top_row,
+            [Button.text(DISKLY_VIRALS_TEXT, resize=True)],
+            [Button.text(FLEZEN_VIRALS_TEXT, resize=True), Button.text(FILENEXT_VIRALS_TEXT, resize=True)],
+            [Button.text(TERABOX_VIRALS_TEXT, resize=True)],
+        ]
         offers = get_runtime_offer_channels()
-        for channel in offers:
-            rows.append([Button.text(channel["text"], resize=True)])
+        if offers:
+            for channel in offers:
+                rows.append([Button.text(channel["text"], resize=True)])
+        elif JOIN_NEW_MOVIES_TEXT:
+            rows.append([Button.text(JOIN_NEW_MOVIES_TEXT, resize=True)])
         return rows
 
     # ----- users (stored per-bot via bots.<bot_key_safe> + bot_keys) -----
@@ -1638,7 +1831,7 @@ class BotRuntime:
     async def send_offer_channel(self, chat_id: int, channel: dict[str, str]) -> None:
         await self.client.send_message(
             chat_id,
-            "💰 Join our Daily Earning Channel:",
+            "💰 Join Below",
             buttons=[[Button.url(channel["text"], channel["url"])]],
         )
 
@@ -1701,6 +1894,182 @@ class BotRuntime:
             buttons=self.start_keyboard(),
         )
         await self.send_main_reply_keyboard(chat_id)
+
+    # ----- protected send & 30-min auto-delete -----
+    @staticmethod
+    def _extract_sent_msg_id(res: Any) -> int:
+        if res is None:
+            return 0
+        if isinstance(res, UpdateShortSentMessage):
+            return int(res.id or 0)
+        if hasattr(res, "id") and isinstance(getattr(res, "id"), int):
+            return int(res.id)
+        for upd in getattr(res, "updates", None) or []:
+            if isinstance(upd, UpdateMessageID):
+                return int(upd.id or 0)
+            if isinstance(upd, (UpdateNewMessage, UpdateNewChannelMessage)):
+                msg = getattr(upd, "message", None)
+                if msg and getattr(msg, "id", None):
+                    return int(msg.id)
+        return 0
+
+    async def send_protected_message(
+        self,
+        chat_id: int,
+        text: str,
+        buttons: list | None = None,
+        link_preview: bool = True,
+        noforwards: bool = PROTECT_CONTENT,
+    ) -> int:
+        try:
+            peer = await self.client.get_input_entity(chat_id)
+            msg_text, entities = await self.client._parse_message_text(text, self.client.parse_mode)
+            markup = self.client.build_reply_markup(buttons)
+            res = await self.client(
+                SendMessageRequest(
+                    peer=peer,
+                    message=msg_text,
+                    entities=entities or None,
+                    no_webpage=not link_preview,
+                    noforwards=noforwards,
+                    reply_markup=markup,
+                    random_id=random.randrange(-(2**63), 2**63),
+                )
+            )
+            return self._extract_sent_msg_id(res)
+        except Exception as exc:
+            logger.debug("[%s] send_protected_message fallback: %s", self.bot_key, exc)
+            sent = await self.client.send_message(
+                chat_id,
+                text,
+                buttons=buttons,
+                link_preview=link_preview,
+            )
+            return int(getattr(sent, "id", 0) or 0)
+
+    async def send_protected_media(
+        self,
+        chat_id: int,
+        media: Any,
+        caption: str = "",
+        buttons: list | None = None,
+        noforwards: bool = PROTECT_CONTENT,
+    ) -> int:
+        try:
+            peer = await self.client.get_input_entity(chat_id)
+            input_media = media if isinstance(media, InputMediaWebPage) else utils.get_input_media(media)
+            msg_text, entities = await self.client._parse_message_text(caption, self.client.parse_mode)
+            markup = self.client.build_reply_markup(buttons)
+            res = await self.client(
+                SendMediaRequest(
+                    peer=peer,
+                    media=input_media,
+                    message=msg_text,
+                    entities=entities or None,
+                    noforwards=noforwards,
+                    reply_markup=markup,
+                    random_id=random.randrange(-(2**63), 2**63),
+                )
+            )
+            return self._extract_sent_msg_id(res)
+        except Exception as exc:
+            logger.debug("[%s] send_protected_media fallback: %s", self.bot_key, exc)
+            sent = await self.client.send_file(
+                chat_id,
+                file=media,
+                caption=caption,
+                buttons=buttons,
+            )
+            return int(getattr(sent, "id", 0) or 0)
+
+    async def _auto_delete_worker(self, chat_id: int) -> None:
+        cid = int(chat_id)
+        try:
+            while True:
+                queue = self.pending_deletes.get(cid)
+                if not queue:
+                    self.pending_deletes.pop(cid, None)
+                    break
+
+                now = time.time()
+                expired = [item for item in queue if item["expires_at"] <= now]
+                remaining = [item for item in queue if item["expires_at"] > now]
+
+                if expired:
+                    msg_ids = [item["msg_id"] for item in expired if item.get("msg_id")]
+                    if msg_ids:
+                        try:
+                            await self.client.delete_messages(cid, msg_ids)
+                        except Exception as exc:
+                            logger.debug("[%s] Auto-delete failed for %s: %s", self.bot_key, cid, exc)
+                    self.pending_deletes[cid] = remaining
+
+                if not remaining:
+                    self.pending_deletes.pop(cid, None)
+                    old_notice_id = self.last_delete_notice.pop(cid, 0)
+                    if old_notice_id:
+                        try:
+                            await self.client.delete_messages(cid, [old_notice_id])
+                        except Exception:
+                            pass
+                    try:
+                        notice = await self.client.send_message(
+                            cid,
+                            "🔒 Your Private post has been deleted. Request new with /video",
+                        )
+                        if notice and getattr(notice, "id", None):
+                            self.last_delete_notice[cid] = int(notice.id)
+                    except Exception as exc:
+                        logger.debug("[%s] Could not send delete notice to %s: %s", self.bot_key, cid, exc)
+                    break
+
+                next_due = min(item["expires_at"] for item in remaining)
+                await asyncio.sleep(max(1.0, next_due - time.time()))
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self.delete_tasks.pop(cid, None)
+
+    def schedule_auto_delete(self, chat_id: int, msg_id: int) -> None:
+        if not msg_id or AUTO_DELETE_SECONDS <= 0:
+            return
+        cid = int(chat_id)
+        self.pending_deletes.setdefault(cid, []).append({
+            "msg_id": int(msg_id),
+            "expires_at": time.time() + AUTO_DELETE_SECONDS,
+        })
+        existing_task = self.delete_tasks.get(cid)
+        if existing_task is None or existing_task.done():
+            self.delete_tasks[cid] = asyncio.create_task(self._auto_delete_worker(cid))
+
+    async def send_provider_bot_card(self, chat_id: int, provider: str, button_label: str) -> None:
+        env_url = os.getenv(f"{provider.upper()}_BOT_URL", "").strip()
+        url = env_url
+        if not url:
+            for r in ALL_RUNTIMES:
+                if r.provider == provider and r.bot_username:
+                    url = f"https://t.me/{r.bot_username}?start=Video"
+                    break
+        if not url:
+            fallback_usernames = {
+                "flezen": "viral_flezen_bot",
+                "filenext": "Filenext_viral_bot",
+                "terabox": "Tera_box_Viral_Bot",
+            }
+            uname = fallback_usernames.get(provider, "")
+            if uname:
+                url = f"https://t.me/{uname}?start=Video"
+        if url:
+            await self.client.send_message(
+                chat_id,
+                "🔥 **New Trending virals updated here below**",
+                buttons=[[Button.url(f"🤖 Open {button_label}", url)]],
+            )
+        else:
+            await self.client.send_message(
+                chat_id,
+                f"⚠️ {button_label} bot is starting up. Please try again in a moment.",
+            )
 
     async def send_random_video(self, chat_id: int, user_id: int | None = None, category_key: str = "") -> None:
         target_uid = int(user_id or chat_id)
@@ -1771,13 +2140,13 @@ class BotRuntime:
                     continue
                 caption_text = self.format_caption(diskwala_link, source_text)
                 try:
-                    await self.client.send_file(
+                    sent_id = await self.send_protected_media(
                         chat_id,
-                        file=source_message.media,
+                        media=source_message.media,
                         caption=caption_text,
                         buttons=self.video_keyboard(),
-                        link_preview=False,
                     )
+                    self.schedule_auto_delete(chat_id, sent_id)
                     return
                 except FloodWaitError as exc:
                     await asyncio.sleep(exc.seconds)
@@ -1794,35 +2163,36 @@ class BotRuntime:
                 try:
                     is_real_media = bool(source_message.media and not isinstance(source_message.media, MessageMediaWebPage))
                     if self.send_source_media and is_real_media:
-                        await self.client.send_file(
+                        sent_id = await self.send_protected_media(
                             chat_id,
-                            file=source_message.media,
+                            media=source_message.media,
                             caption=caption_text,
                             buttons=self.video_keyboard(),
                         )
                     elif self.link_preview and target_link:
                         try:
-                            await self.client.send_file(
+                            sent_id = await self.send_protected_media(
                                 chat_id,
-                                file=InputMediaWebPage(url=target_link, force_large_media=True, optional=True),
+                                media=InputMediaWebPage(url=target_link, force_large_media=True, optional=True),
                                 caption=caption_text,
                                 buttons=self.video_keyboard(),
                             )
                         except Exception as e:
                             logger.warning("[%s] Large preview fallback: %s", self.bot_key, e)
-                            await self.client.send_message(
+                            sent_id = await self.send_protected_message(
                                 chat_id,
                                 caption_text,
                                 buttons=self.video_keyboard(),
                                 link_preview=self.link_preview,
                             )
                     else:
-                        await self.client.send_message(
+                        sent_id = await self.send_protected_message(
                             chat_id,
                             caption_text,
                             buttons=self.video_keyboard(),
                             link_preview=self.link_preview,
                         )
+                    self.schedule_auto_delete(chat_id, sent_id)
                     return
                 except FloodWaitError as exc:
                     await asyncio.sleep(exc.seconds)
@@ -2064,12 +2434,6 @@ class BotRuntime:
             except Exception:
                 pass
 
-            if is_switch:
-                try:
-                    await event.delete()
-                except Exception:
-                    pass
-
             await self.send_random_video(chat_id, user_id, category_key=cat_key)
             return
 
@@ -2085,10 +2449,7 @@ class BotRuntime:
                     await event.edit("🎉 **Verification successful!**", buttons=None)
                 except Exception:
                     pass
-                if self.has_categories() and not await self.get_user_category(user_id):
-                    await self.send_category_picker(chat_id, user_id, prompt="📂 **Choose a Category to Watch:**")
-                else:
-                    await self.send_random_video(chat_id, user_id)
+                await self.send_random_video(chat_id, user_id)
                 return
             else:
                 try:
@@ -2515,6 +2876,22 @@ class BotRuntime:
             await save_runtime_settings()
             await self.client.send_message(chat_id, f"✅ Diskly footer text updated:\n\n{sub_payload}")
 
+        elif sub_cmd == "setflezenfooter":
+            if not sub_payload:
+                await self.client.send_message(chat_id, "Usage: `/admin setflezenfooter <text>`")
+                return
+            RUNTIME_SETTINGS["flezen_footer_text"] = sub_payload
+            await save_runtime_settings()
+            await self.client.send_message(chat_id, f"✅ Flezen footer text updated:\n\n{sub_payload}")
+
+        elif sub_cmd == "setfilenextfooter":
+            if not sub_payload:
+                await self.client.send_message(chat_id, "Usage: `/admin setfilenextfooter <text>`")
+                return
+            RUNTIME_SETTINGS["filenext_footer_text"] = sub_payload
+            await save_runtime_settings()
+            await self.client.send_message(chat_id, f"✅ Filenext footer text updated:\n\n{sub_payload}")
+
         elif sub_cmd == "clearfooter":
             target = sub_payload.lower().strip() or "all"
             if target == "global":
@@ -2525,11 +2902,17 @@ class BotRuntime:
                 RUNTIME_SETTINGS["diskwala_footer_text"] = ""
             elif target == "diskly":
                 RUNTIME_SETTINGS["diskly_footer_text"] = ""
+            elif target == "flezen":
+                RUNTIME_SETTINGS["flezen_footer_text"] = ""
+            elif target == "filenext":
+                RUNTIME_SETTINGS["filenext_footer_text"] = ""
             else:
                 RUNTIME_SETTINGS["footer_text"] = ""
                 RUNTIME_SETTINGS["terabox_footer_text"] = ""
                 RUNTIME_SETTINGS["diskwala_footer_text"] = ""
                 RUNTIME_SETTINGS["diskly_footer_text"] = ""
+                RUNTIME_SETTINGS["flezen_footer_text"] = ""
+                RUNTIME_SETTINGS["filenext_footer_text"] = ""
             await save_runtime_settings()
             await self.client.send_message(chat_id, f"✅ Cleared footer ({target}).")
 
@@ -2591,6 +2974,12 @@ class BotRuntime:
             lines = ["🔄 **Refreshed Channel Ranges:**\n"]
             for t in self.get_all_library_targets():
                 detected = await detect_channel_max_message_id(self.client, t["channel"], force_refresh=True)
+                if detected <= 0:
+                    for r in ALL_RUNTIMES:
+                        if r.client is not None and r.client is not self.client and r.client.is_connected():
+                            detected = await detect_channel_max_message_id(r.client, t["channel"], force_refresh=True)
+                            if detected > 0:
+                                break
                 lines.append(f"• **{t['label']}** (`{t['channel']}`): `{detected}`")
             await self.client.send_message(chat_id, "\n".join(lines))
 
@@ -2685,6 +3074,23 @@ class BotRuntime:
         from_user_id = event.sender_id
         normalized_text = text.strip()
 
+        # Check provider shortcut buttons from reply keyboard
+        if normalized_text in {DISKLY_VIRALS_TEXT, "Diskly Virals", "🎬 Diskly Virals", "🎬 𝗗𝗶𝘀𝗸𝗹𝘆 𝗩𝗶𝗿𝗮𝗹𝘀"}:
+            await self.send_provider_bot_card(chat_id, "diskly", DISKLY_VIRALS_TEXT)
+            return
+        if normalized_text in {FLEZEN_VIRALS_TEXT, "Flezen Virals", "⚡ Flezen Virals", "⚡ 𝗙𝗹𝗲𝘇𝗲𝗻 𝗩𝗶𝗿𝗮𝗹𝘀"}:
+            await self.send_provider_bot_card(chat_id, "flezen", FLEZEN_VIRALS_TEXT)
+            return
+        if normalized_text in {FILENEXT_VIRALS_TEXT, "Filenext Virals", "📁 Filenext Virals", "📁 𝗙𝗶𝗹𝗲𝗻𝗲𝘅𝘁 𝗩𝗶𝗿𝗮𝗹𝘀"}:
+            await self.send_provider_bot_card(chat_id, "filenext", FILENEXT_VIRALS_TEXT)
+            return
+        if normalized_text in {TERABOX_VIRALS_TEXT, "Terabox Virals", "📦 Terabox Virals", "📦 𝗧𝗲𝗿𝗮𝗯𝗼𝘅 𝗩𝗶𝗿𝗮𝗹𝘀"}:
+            await self.send_provider_bot_card(chat_id, "terabox", TERABOX_VIRALS_TEXT)
+            return
+        if normalized_text in {JOIN_NEW_MOVIES_TEXT, "Join New Movies", "🍿 Join New Movies 🎥", "🍿 𝗝𝗼𝗶𝗻 𝗡𝗲𝘄 𝗠𝗼𝘃𝗶𝗲𝘀 🎥"} and JOIN_NEW_MOVIES_URL:
+            await self.send_offer_channel(chat_id, {"text": JOIN_NEW_MOVIES_TEXT, "url": JOIN_NEW_MOVIES_URL})
+            return
+
         # Check offer button clicks from reply keyboard
         offers = get_runtime_offer_channels()
         matched_offer = next((c for c in offers if c["text"] == normalized_text), None)
@@ -2696,20 +3102,13 @@ class BotRuntime:
 
         if cmd == "start":
             await self.send_start(event)
-        elif cmd == "video" or normalized_text in {WATCH_VIDEO_TEXT, WATCH_NEXT_TEXT}:
+        elif cmd == "video" or normalized_text in {WATCH_VIDEO_TEXT, WATCH_NEXT_TEXT, "🔞 Watch Now", "👙 Watch Next", "🔞 𝗪𝗮𝘁𝗰𝗵 𝗡𝗼𝘄", "👙 𝗪𝗮𝘁𝗰𝗵 𝗡𝗲𝘅𝘁"}:
             await self.save_user_from_event(event)
             is_sub, missing = await self.check_user_subscription(from_user_id)
             if not is_sub:
                 await self.send_force_sub_prompt(chat_id, missing)
                 return
-            if self.has_categories():
-                cat_key = await self.get_user_category(from_user_id)
-                if not cat_key:
-                    await self.send_category_picker(chat_id, from_user_id, prompt="📂 **Choose a Category to Watch:**")
-                    return
-                await self.send_random_video(chat_id, from_user_id, category_key=cat_key)
-            else:
-                await self.send_random_video(chat_id, from_user_id)
+            await self.send_random_video(chat_id, from_user_id)
         elif cmd in ("category", "categories", "switch") or normalized_text in {VIEW_OTHER_TEXT, "View Other", "📂 View Other"}:
             await self.save_user_from_event(event)
             is_sub, missing = await self.check_user_subscription(from_user_id)
@@ -2755,11 +3154,13 @@ class BotRuntime:
                 if event.is_channel and not event.is_group:
                     monitored_chats = {
                         parse_chat_id(t["channel"])
-                        for t in self.get_all_library_targets()
+                        for t in collect_all_library_targets()
                         if t.get("channel")
                     }
                     if self.forward_channel:
                         monitored_chats.add(parse_chat_id(self.forward_channel))
+                    if STAGING_CHANNEL:
+                        monitored_chats.add(parse_chat_id(STAGING_CHANNEL))
                     if event.chat_id in monitored_chats:
                         chat = await event.get_chat()
                         await set_channel_last_message(event.chat_id, event.id, getattr(chat, "username", "") or "")
@@ -2825,6 +3226,19 @@ class BotRuntime:
         if self.forward_channel:
             targets.append((parse_chat_id(self.forward_channel), f"forward ({self.provider})", False))
 
+        # Terabox bot is added to staging + all library channels, so let it probe them at boot too
+        if self.provider == "terabox":
+            seen_ch = {str(t[0]) for t in targets}
+            for t in collect_all_library_targets():
+                p = parse_chat_id(t["channel"])
+                if str(p) not in seen_ch:
+                    seen_ch.add(str(p))
+                    targets.append((p, t["label"], True))
+            if STAGING_CHANNEL:
+                sp = parse_chat_id(STAGING_CHANNEL)
+                if str(sp) not in seen_ch:
+                    targets.append((sp, "staging", False))
+
         for target, name, is_library in targets:
             for attempt in range(5):
                 try:
@@ -2846,10 +3260,28 @@ class BotRuntime:
 
         await self.resolve_force_sub_peers()
 
+    async def register_bot_commands(self) -> None:
+        try:
+            commands = [
+                BotCommand(command="start", description="Start bot & open menu"),
+                BotCommand(command="video", description="Get a random viral video"),
+            ]
+            await self.client(
+                SetBotCommandsRequest(
+                    scope=BotCommandScopeDefault(),
+                    lang_code="",
+                    commands=commands,
+                )
+            )
+            logger.info("[%s] Registered /start and /video bot commands.", self.bot_key)
+        except Exception as exc:
+            logger.warning("[%s] Could not set bot commands: %s", self.bot_key, exc)
+
     async def run(self) -> None:
         try:
             await self.client.start(bot_token=self.token)
             await self.resolve_identity()
+            await self.register_bot_commands()
             self.register_handlers()
             await self.resolve_peers_before_run()
             await self.notify_owner(f"✅ @{self.bot_username or self.bot_key} [{self.provider}] started.")
@@ -2979,6 +3411,8 @@ def build_admin_footer_message_and_keyboard() -> tuple[str, list]:
     t_foot = RUNTIME_SETTINGS.get("terabox_footer_text") or "(Using Global)"
     d_foot = RUNTIME_SETTINGS.get("diskwala_footer_text") or "(Using Global)"
     dl_foot = RUNTIME_SETTINGS.get("diskly_footer_text") or "(Using Global)"
+    fl_foot = RUNTIME_SETTINGS.get("flezen_footer_text") or "(Using Global)"
+    fn_foot = RUNTIME_SETTINGS.get("filenext_footer_text") or "(Using Global)"
     header = RUNTIME_SETTINGS.get("header_text") or HEADER_TEXT
 
     lines = [
@@ -2987,19 +3421,24 @@ def build_admin_footer_message_and_keyboard() -> tuple[str, list]:
         f"• **Terabox Footer:**\n`{t_foot}`\n",
         f"• **Diskwala Footer:**\n`{d_foot}`\n",
         f"• **Diskly Footer:**\n`{dl_foot}`\n",
+        f"• **Flezen Footer:**\n`{fl_foot}`\n",
+        f"• **Filenext Footer:**\n`{fn_foot}`\n",
         f"• **Header Text:**\n`{header}`\n",
         "**Quick Commands:**",
         "• `/admin setfooter <text>` (Global)",
         "• `/admin setteraboxfooter <text>` (Terabox)",
         "• `/admin setdiskfooter <text>` (Diskwala)",
         "• `/admin setdisklyfooter <text>` (Diskly)",
+        "• `/admin setflezenfooter <text>` (Flezen)",
+        "• `/admin setfilenextfooter <text>` (Filenext)",
         "• `/admin setheader <text>`",
-        "• `/admin clearfooter [global|terabox|diskwala|diskly|all]`",
+        "• `/admin clearfooter [global|terabox|diskwala|diskly|flezen|filenext|all]`",
     ]
 
     buttons = [
         [Button.inline("🗑 Clear Global", b"admin:clear_footer:global"), Button.inline("🗑 Clear Terabox", b"admin:clear_footer:terabox")],
         [Button.inline("🗑 Clear Diskwala", b"admin:clear_footer:diskwala"), Button.inline("🗑 Clear Diskly", b"admin:clear_footer:diskly")],
+        [Button.inline("🗑 Clear Flezen", b"admin:clear_footer:flezen"), Button.inline("🗑 Clear Filenext", b"admin:clear_footer:filenext")],
         [Button.inline("🗑 Clear All", b"admin:clear_footer:all")],
         [Button.inline("🔙 Back to Admin", b"admin:main")],
     ]
@@ -3110,6 +3549,8 @@ async def build_admin_stats_message_and_keyboard() -> tuple[str, list]:
     diskwala_bots = sum(1 for r in ALL_RUNTIMES if r.provider == "diskwala")
     terabox_bots = sum(1 for r in ALL_RUNTIMES if r.provider == "terabox")
     diskly_bots = sum(1 for r in ALL_RUNTIMES if r.provider == "diskly")
+    flezen_bots = sum(1 for r in ALL_RUNTIMES if r.provider == "flezen")
+    filenext_bots = sum(1 for r in ALL_RUNTIMES if r.provider == "filenext")
     fsub_channels = get_runtime_fsub_channels()
     fsub_status = "🟢 Enabled" if RUNTIME_SETTINGS.get("fsub_enabled", True) else "🔴 Disabled"
     offers_count = len(get_runtime_offer_channels())
@@ -3121,6 +3562,8 @@ async def build_admin_stats_message_and_keyboard() -> tuple[str, list]:
         f"   • Diskwala Bots: {diskwala_bots}",
         f"   • Terabox Bots: {terabox_bots}",
         f"   • Diskly Bots: {diskly_bots}",
+        f"   • Flezen Bots: {flezen_bots}",
+        f"   • Filenext Bots: {filenext_bots}",
         f"👥 **Total Registered Users:** {total_users}",
         f"📢 **Force Subscribe:** {fsub_status} ({len(fsub_channels)} channels)",
         f"💰 **Offer Channels:** {offers_count} active",
@@ -3196,12 +3639,14 @@ async def main() -> None:
     bot_configs = parse_bot_configs()
     if not bot_configs:
         raise RuntimeError(
-            "No bots configured! Set BOT_TOKENS (Diskwala), TERABOX_BOT_TOKENS (Terabox), and/or DISKLY_BOT_TOKENS (Diskly) in .env"
+            "No bots configured! Set BOT_TOKENS (Diskwala), TERABOX_BOT_TOKENS, DISKLY_BOT_TOKENS, FLEZEN_BOT_TOKENS, and/or FILENEXT_BOT_TOKENS in .env"
         )
 
     diskwala_count = sum(1 for c in bot_configs if c["provider"] == "diskwala")
     terabox_count = sum(1 for c in bot_configs if c["provider"] == "terabox")
     diskly_count = sum(1 for c in bot_configs if c["provider"] == "diskly")
+    flezen_count = sum(1 for c in bot_configs if c["provider"] == "flezen")
+    filenext_count = sum(1 for c in bot_configs if c["provider"] == "filenext")
 
     if diskwala_count > 0 and not any(
         c.get("library_channel") or c.get("categories")
@@ -3216,9 +3661,15 @@ async def main() -> None:
     if diskly_count > 0 and not any(c["library_channel"] for c in bot_configs if c["provider"] == "diskly"):
         raise RuntimeError("DISKLY_LIBRARY_CHANNEL is required in .env for Diskly bots")
 
+    if flezen_count > 0 and not any(c["library_channel"] for c in bot_configs if c["provider"] == "flezen"):
+        raise RuntimeError("FLEZEN_LIBRARY_CHANNEL is required in .env for Flezen bots")
+
+    if filenext_count > 0 and not any(c["library_channel"] for c in bot_configs if c["provider"] == "filenext"):
+        raise RuntimeError("FILENEXT_LIBRARY_CHANNEL is required in .env for Filenext bots")
+
     logger.info(
-        "Initializing multi-bot runner with %d bots (%d Diskwala, %d Terabox, %d Diskly)...",
-        len(bot_configs), diskwala_count, terabox_count, diskly_count,
+        "Initializing multi-bot runner with %d bots (%d Diskwala, %d Terabox, %d Diskly, %d Flezen, %d Filenext)...",
+        len(bot_configs), diskwala_count, terabox_count, diskly_count, flezen_count, filenext_count,
     )
 
     await init_mongo()
